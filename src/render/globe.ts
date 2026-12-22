@@ -8,10 +8,10 @@ import type { Climate } from '../sim/simulate.ts';
 import { CellTextures, drapeOutline, drapeRibbon, drapeTerrain } from './cellTextures.ts';
 import { DETAILS, type Detail } from './detail.ts';
 import { Orbit } from './orbit.ts';
+import { Nature } from './nature.ts';
 import { OPENING_LAYER, paintCell, type Layer } from './palette.ts';
 import { surfGeometry, windGeometry } from './ribbons.ts';
 import { drapeRiver, drawnGeometry, riverGeometry } from './rivers.ts';
-import { Scenery } from './scenery.ts';
 import { sky } from './sky.ts';
 
 /** Heights are drawn this many times taller than true scale. */
@@ -28,20 +28,23 @@ const CURSOR_POINTS = 72;
 const MOST_PIXELS = 2;
 /** Coarser than this, outlines break up. */
 const FEWEST_PIXELS = 0.6;
-/** The coarser grid has bigger cells, and room for fewer clouds between them. */
-const LIGHT_CLOUDS = 14;
 /** Matches --night in style.css. */
 const SKY = 0x232a55;
+/** Behind the natural view, where the air has to glow against the dark. */
+const DEEP_SKY = 0x0a0e22;
 const INK = 0x141833;
+/** How solid wind arrows are. On the natural view the clouds show the wind too. */
+const ARROWS = { onMaps: 0.6, onNature: 0.26 } as const;
 
 export interface GlobeOptions {
   /** Fade colours, but move and grow nothing, for visitors who ask for less motion. */
   readonly reducedMotion: boolean;
-  /** Fewer clouds, for phones and slow computers. */
-  readonly light: boolean;
 }
 
-/** A cartoon globe: one flat colour per cell in banded light, inside an ink outline. */
+/**
+ * The planet, drawn in one of two ways. Maps are a cartoon globe: one flat colour
+ * per cell in banded light, inside an ink outline. The natural view is in nature.ts.
+ */
 export class Globe {
   readonly orbit: Orbit;
   private readonly grid: Grid;
@@ -56,8 +59,14 @@ export class Globe {
   private readonly drawnRivers: RiverMeshes;
   private readonly flowClock = { value: 0 };
   private readonly surf: THREE.Mesh;
-  private readonly wind: THREE.Mesh;
-  private readonly scenery: Scenery;
+  private readonly wind: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** Everything that only the maps show. */
+  private readonly cartoon = new THREE.Group();
+  /** Made when the natural view is first opened. */
+  private nature: Nature | undefined;
+  /** Whether the graphics chip has taken in the natural view, which can take most of a second. */
+  private natureReady = false;
+  private cloudsWanted = true;
   private readonly cursor: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   /** A wider dark ring under the brush outline, so it shows on any colour. */
   private readonly cursorInk: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -98,9 +107,7 @@ export class Globe {
     const ink = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide, depthWrite: false });
     const water = new THREE.MeshBasicMaterial({ color: 0x40b8e8, side: THREE.DoubleSide });
     const bank = new THREE.MeshBasicMaterial({ color: 0x1d5f9c, side: THREE.DoubleSide });
-    const air = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
-    });
+    const air = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: ARROWS.onMaps, side: THREE.DoubleSide });
     drapeTerrain(ground, this.textures);
     drapeOutline(ink, this.textures, 0.011);
     drapeRiver(water, this.textures, 'water', this.flowClock);
@@ -127,20 +134,19 @@ export class Globe {
     this.cursorInk = ring(1);
     this.cursorInk.material.color.set(INK);
     this.cursor = ring(2);
-    this.scenery = new Scenery(grid, this.textures, INK, options.reducedMotion);
-    this.scenery.group.visible = this.layer === 'natural';
     const terrain = terrainGeometry(grid);
     const outline = new THREE.Mesh(terrain, ink);
     // Drawn first and then painted over, so it only shows around the planet.
     outline.renderOrder = -1;
-    this.scene.add(
-      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.wind,
+    const { stars, rings } = sky();
+    this.cartoon.add(
+      ...rings, outline, new THREE.Mesh(terrain, ground), this.surf,
       this.rivers.banks, this.drawnRivers.banks, this.rivers.water, this.drawnRivers.water,
-      this.cursorInk, this.cursor,
-      this.scenery.group,
     );
+    this.scene.add(stars, this.cartoon, this.wind, this.cursorInk, this.cursor);
     // The shaders move vertices, so bounds worked out from geometry are wrong.
-    for (const mesh of this.scene.children) mesh.frustumCulled = false;
+    this.scene.traverse((object) => { object.frustumCulled = false; });
+    canvas.addEventListener('webglcontextrestored', () => this.nature?.restore());
 
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -148,11 +154,14 @@ export class Globe {
   }
 
   /** How finely to draw. The ground and its climate do not depend on it. */
-  set detail({ sharpness, propCells, clouds }: Detail) {
+  set detail({ sharpness }: Detail) {
     const pixels = Math.min(MOST_PIXELS, window.devicePixelRatio) * sharpness;
     this.renderer.setPixelRatio(Math.max(FEWEST_PIXELS, pixels));
-    this.scenery.limit(propCells, this.options.light ? Math.min(LIGHT_CLOUDS, clouds) : clouds);
-    if (this.climate) this.scenery.update(this.climate);
+  }
+
+  /** Whether the planet is drawn as it might look from space, not as a map. */
+  get isNatural(): boolean {
+    return this.layer === 'natural' && this.natureReady;
   }
 
   /** Height of the part of the canvas the planet is centred in, CSS pixels. */
@@ -166,7 +175,8 @@ export class Globe {
   }
 
   set cloudsVisible(visible: boolean) {
-    this.scenery.cloudsVisible = visible;
+    this.cloudsWanted = visible;
+    if (this.nature) this.nature.cloudsVisible = visible;
   }
 
   set windVisible(visible: boolean) {
@@ -196,6 +206,7 @@ export class Globe {
     this.rising = true;
     if (repaint) textures.colorsChanged();
     this.drawing = drawing;
+    this.showNature();
     // A river has to follow the pointer like ink, so it does not wait for the climate.
     if (hadRivers || drawing.rivers.length > 0) this.traceRivers();
   }
@@ -209,15 +220,16 @@ export class Globe {
     this.repaint();
     this.traceRivers();
     layRivers(this.rivers, riverGeometry(this.grid, climate, this.reaches));
+    this.shareRivers();
     replaceGeometry(this.surf, surfGeometry(this.grid, climate));
     replaceGeometry(this.wind, windGeometry(this.grid, climate));
-    this.scenery.update(climate);
+    this.showNature();
   }
 
   setLayer(layer: Layer): void {
     this.layer = layer;
-    // Trees, peaks and clouds would cover the cells of a map.
-    this.scenery.group.visible = layer === 'natural';
+    if (layer === 'natural' && !this.nature) this.prepareNature();
+    this.dress();
     this.windVisible = this.windWanted;
     this.repaint();
   }
@@ -269,7 +281,7 @@ export class Globe {
   /** Draws the brush outline around a place, or hides it. */
   setCursor(at: readonly [number, number, number] | null, radiusKm = 0, color = 0xffffff): void {
     this.cursor.visible = this.cursorInk.visible = at !== null;
-    this.scenery.partClouds(at);
+    this.nature?.partClouds(at);
     if (!at) return;
     this.cursor.material.color.set(color);
     const reach = (radiusKm * 1000) / RADIUS_M;
@@ -281,13 +293,49 @@ export class Globe {
   render(seconds: number): void {
     this.orbit.update(seconds);
     this.rise(seconds);
-    this.scenery.animate(this.options.reducedMotion ? 0 : seconds);
     if (!this.options.reducedMotion) this.flowClock.value += seconds;
     const { fade } = this.textures.uniforms;
     if (fade.value < 1) {
       fade.value = Math.min(1, fade.value + seconds / this.fadeSeconds);
     }
+    if (this.isNatural) this.nature?.prepare(this.renderer, this.camera, seconds);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** The biomes map stays on screen until everything is ready. */
+  private prepareNature(): void {
+    const nature = this.nature = new Nature(this.grid, this.options.reducedMotion);
+    nature.cloudsVisible = this.cloudsWanted;
+    this.shareRivers();
+    void this.renderer.compileAsync(nature.group, this.camera, this.scene).then(() => {
+      this.scene.add(nature.group);
+      this.natureReady = true;
+      this.dress();
+    });
+  }
+
+  /** Shows the map or the natural view, whichever is chosen. */
+  private dress(): void {
+    const { isNatural } = this;
+    if (this.nature) this.nature.group.visible = isNatural;
+    this.cartoon.visible = !isNatural;
+    this.wind.material.opacity = isNatural ? ARROWS.onNature : ARROWS.onMaps;
+    (this.scene.background as THREE.Color).set(isNatural ? DEEP_SKY : SKY);
+    this.showNature();
+    // Heights may have moved while the map was on display.
+    if (isNatural) this.nature?.raise(this.textures.lift);
+  }
+
+  /** Brings the natural view up to date, if it is on display. */
+  private showNature(): void {
+    if (this.isNatural) this.nature?.update(this.climate, this.heightM, this.paintOn);
+  }
+
+  private shareRivers(): void {
+    if (!this.nature) return;
+    const [found, drawn] = this.nature.rivers;
+    found.geometry = this.rivers.water.geometry;
+    drawn.geometry = this.drawnRivers.water.geometry;
   }
 
   private rise(seconds: number): void {
@@ -306,6 +354,7 @@ export class Globe {
       this.rising = false;
     }
     this.textures.liftChanged();
+    if (this.isNatural) this.nature?.raise(lift);
   }
 
   /** Drawn height: the water surface where there is water, else the ground. */
@@ -333,6 +382,7 @@ export class Globe {
       paintOn[cell] === BIOME.lake || (heightM[cell]! < 0 && (!climate.living || climate.ocean[cell] === 1));
     this.reaches = drawing ? findReaches(grid, drawing, isWater) : [];
     layRivers(this.drawnRivers, drawnGeometry(grid, climate, this.reaches));
+    this.shareRivers();
   }
 
   private repaint(): void {

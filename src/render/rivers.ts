@@ -6,7 +6,6 @@ import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 import { LOOKUP, type CellTextures } from './cellTextures.ts';
-import { cellNoise } from './scenery.ts';
 
 /** Width of a river in planet radii: a least width, and how fast it grows with the root of its flow. */
 const WIDTH = { least: 0.0024, perRootFlow: 0.00005 } as const;
@@ -346,4 +345,11 @@ function minus(a: Vector, b: Vector): Vector {
 function unit(a: Vector): Vector {
   const length = Math.hypot(...a) || 1;
   return [a[0] / length, a[1] / length, a[2] / length];
+}
+
+/** A steady number from 0 to 1 for a cell, so the same places always match. */
+function cellNoise(cell: number, salt: number): number {
+  let h = Math.imul(cell + 1, 0x9e3779b1) ^ Math.imul(salt + 11, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0xc2b2ae35);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
 }

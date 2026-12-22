@@ -60,7 +60,6 @@ const grid = getGrid(gridLevel);
 const canvas = document.querySelector<HTMLCanvasElement>('#globe')!;
 const globe = new Globe(canvas, grid, {
   reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  light: isModest,
 });
 
 /** The world in the page's address, if there is one, and what is wrong with it if not. */

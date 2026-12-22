@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import { record } from '../support/record.ts';
-import { openPlanet, readState, settled } from './planet.ts';
+import { openPlanet, readState, settled, showNatural } from './planet.ts';
 
 const LAND = { x: 540, y: 260 };
 
@@ -61,14 +61,60 @@ test('without JavaScript there is a message and a picture too', async ({ browser
   await page.close();
 });
 
+/** Takes the graphics chip away from the page, or gives it back. */
+const useChip = (page: Page) => (action: 'loseContext' | 'restoreContext'): Promise<void> => page.evaluate((call) => {
+  const gl = document.querySelector<HTMLCanvasElement>('#globe')!.getContext('webgl2')!;
+  const held = window as unknown as { chip?: WEBGL_lose_context };
+  held.chip ??= gl.getExtension('WEBGL_lose_context')!;
+  held.chip[call]();
+}, action);
+
+/** The middle of the planet as it is drawn right now, RGBA bytes. */
+const pixels = (page: Page): Promise<number[]> => page.evaluate(() => {
+  const canvas = document.querySelector<HTMLCanvasElement>('#globe')!, gl = canvas.getContext('webgl2')!;
+  window.planet.globe.render(0);
+  const out = new Uint8Array(4 * 200 * 200);
+  gl.readPixels(canvas.width / 2 - 100, canvas.height / 2 - 100, 200, 200, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  return [...out];
+});
+/** Mean difference between two pictures, from 0 to 255. */
+const difference = (a: number[], b: number[]): number => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
+
+test('the natural view comes back too, with the same land', async ({ page }) => {
+  // Without motion, two pictures of the same land are the same.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = await openPlanet(page), chip = useChip(page);
+  await showNatural(page);
+  await page.waitForTimeout(1000);
+  const before = await pixels(page);
+  expect(new Set(before).size).toBeGreaterThan(100);
+  await chip('loseContext');
+  await page.waitForTimeout(300);
+  await chip('restoreContext');
+  await expect.poll(async () => difference(before, await pixels(page))).toBeLessThan(2);
+  expect(errors.filter((error) => !/context/i.test(error))).toEqual([]);
+});
+
+test('clouds and waves move in the natural view, unless the visitor asks for less motion', async ({ browser, baseURL }) => {
+  const change = async (reducedMotion: 'reduce' | 'no-preference'): Promise<number> => {
+    const page = await browser.newPage({ reducedMotion, baseURL: baseURL! });
+    await openPlanet(page);
+    await showNatural(page);
+    await page.waitForTimeout(1000);
+    const before = await pixels(page);
+    await page.waitForTimeout(1000);
+    const moved = difference(before, await pixels(page));
+    await page.close();
+    return moved;
+  };
+  const [still, lively] = await Promise.all([change('reduce'), change('no-preference')]);
+  expect(still).toBe(0);
+  expect(lively).toBeGreaterThan(0.05);
+});
+
 test('the picture comes back after the graphics chip was taken away', async ({ page }) => {
   await openPlanet(page);
-  const chip = (action: 'loseContext' | 'restoreContext') => page.evaluate((call) => {
-    const gl = document.querySelector<HTMLCanvasElement>('#globe')!.getContext('webgl2')!;
-    const held = window as unknown as { chip?: WEBGL_lose_context };
-    held.chip ??= gl.getExtension('WEBGL_lose_context')!;
-    held.chip[call]();
-  }, action);
+  const chip = useChip(page);
   /** How many different colours the middle of the planet shows. */
   const colours = () => page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('#globe')!, gl = canvas.getContext('webgl2')!;

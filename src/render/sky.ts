@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 const STARS = 1100;
 
-/** Flat rings of light around the planet and a scatter of round stars. */
-export function sky(): THREE.Object3D[] {
+/** A scatter of round stars, and flat rings of light around the planet. */
+export function sky(): { stars: THREE.Object3D; rings: THREE.Object3D[] } {
   const ring = (radius: number, color: number, order: number): THREE.Mesh => {
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(radius, 96, 48),
@@ -12,7 +12,7 @@ export function sky(): THREE.Object3D[] {
     mesh.renderOrder = order;
     return mesh;
   };
-  return [stars(), ring(1.24, 0x2a3468, -4), ring(1.12, 0x35457f, -3)];
+  return { stars: stars(), rings: [ring(1.24, 0x2a3468, -4), ring(1.12, 0x35457f, -3)] };
 }
 
 function stars(): THREE.Points {

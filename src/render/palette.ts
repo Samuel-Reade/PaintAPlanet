@@ -58,8 +58,8 @@ const FLOW: readonly Stop[] = [
 ];
 
 /**
- * The maps are bare cells. The natural view has the colours of the biomes, with
- * trees, peaks and clouds on top.
+ * The maps are bare cells. The natural view shows the biomes as they might look
+ * from space, and is drawn by nature.ts.
  */
 export type Layer = 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers' | 'natural';
 
@@ -139,33 +139,33 @@ export function paintCell(
   climate: Climate | undefined, layer: Layer, cell: number, heightM: number, out: Uint8Array, offset: number,
   paint: number = UNPAINTED,
 ): void {
-  const showsBiomes = layer === 'biome' || layer === 'natural';
-  const color = (showsBiomes && drawnColor(paint, heightM))
-    || (climate ? cellColor(climate, layer, cell, heightM) : heightM < 0 ? seaColor(heightM) : BARE_GROUND);
+  const color = layer === 'biome' || layer === 'natural' ? coverColor(coverAt(climate, cell, heightM, paint), heightM)
+    : climate ? scaleColor(climate, layer, cell, heightM) : heightM < 0 ? seaColor(heightM) : BARE_GROUND;
   out[offset] = color[0];
   out[offset + 1] = color[1];
   out[offset + 2] = color[2];
   out[offset + 3] = 255;
 }
 
-/** What the visitor drew shows at once. The climate has no say in it. */
-function drawnColor(paint: number, heightM: number): Rgb | undefined {
-  if (heightM < 0) {
-    if (!isSeaPaint(paint)) return undefined;
-    return paint === BIOME.ocean ? seaColor(heightM) : biomeStyle(paint).color;
-  }
-  return isLandPaint(paint) || paint === BIOME.lake ? biomeStyle(paint).color : undefined;
+/** Land the climate has not reached yet, so nothing grows on it. */
+export const BARE = -1;
+
+/**
+ * The biome on display at a cell, or BARE. What the visitor drew shows at once,
+ * and the climate has no say in it.
+ */
+export function coverAt(climate: Climate | undefined, cell: number, heightM: number, paint: number = UNPAINTED): number {
+  if (heightM < 0 ? isSeaPaint(paint) : isLandPaint(paint) || paint === BIOME.lake) return paint;
+  if (!climate) return heightM < 0 ? BIOME.ocean : BARE;
+  return climate.ocean[cell] && heightM >= 0 ? BARE : climate.biome[cell]!;
 }
 
-function cellColor(climate: Climate, layer: Layer, cell: number, heightM: number): Rgb {
+function coverColor(cover: number, heightM: number): Rgb {
+  return cover === BARE ? BARE_GROUND : cover === BIOME.ocean ? seaColor(heightM) : biomeStyle(cover).color;
+}
+
+function scaleColor(climate: Climate, layer: Exclude<Layer, 'biome' | 'natural'>, cell: number, heightM: number): Rgb {
   switch (layer) {
-    case 'natural':
-    case 'biome': {
-      const biome = climate.biome[cell]!;
-      if (climate.ocean[cell] && heightM >= 0) return BARE_GROUND;
-      if (biome === BIOME.ocean) return seaColor(heightM);
-      return biomeStyle(biome).color;
-    }
     case 'rainfall': return ramp(RAIN, climate.moisture.rainfallMm[cell]!);
     case 'temperature': return ramp(TEMPERATURE, climate.temperatureC[cell]!);
     case 'height': return ramp(HEIGHT, heightM);

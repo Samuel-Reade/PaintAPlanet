@@ -2,17 +2,10 @@
 export interface Detail {
   /** Share of the screen's own pixels to draw, along each side. */
   readonly sharpness: number;
-  /** Grid cells that may carry a tree or a peak. Fewer means a thinner forest. */
-  readonly propCells: number;
-  readonly clouds: number;
 }
 
-/** From finest to coarsest. Prop cells match the grid's own coarser levels, so trees stay evenly spread. */
-export const DETAILS: readonly Detail[] = [
-  { sharpness: 1, propCells: 10_242, clouds: 30 },
-  { sharpness: 0.7, propCells: 10_242, clouds: 20 },
-  { sharpness: 0.5, propCells: 2562, clouds: 12 },
-];
+/** From finest to coarsest. */
+export const DETAILS: readonly Detail[] = [{ sharpness: 1 }, { sharpness: 0.7 }, { sharpness: 0.5 }];
 
 /** Frames further apart than this feel slow, ms. About 40 a second. */
 const SLOW_MS = 25;

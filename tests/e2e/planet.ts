@@ -33,6 +33,12 @@ export async function openPlanet(page: Page, address: typeof CONTINENT | typeof 
   return errors;
 }
 
+/** Opens the natural view. The map stays on screen until the graphics chip is ready for it. */
+export async function showNatural(page: Page): Promise<void> {
+  await page.locator('#layer label', { hasText: 'Natural' }).click();
+  await expect.poll(() => page.evaluate(() => window.planet.globe.isNatural), { timeout: 20_000 }).toBe(true);
+}
+
 /** Waits until at least one whole frame has been drawn. */
 export async function frameDrawn(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));

@@ -1,14 +1,14 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { expect, test } from 'vitest';
-import { CellTextures } from '../../src/render/cellTextures.ts';
+import { emptyLook, readLook, type Look } from '../../src/render/look.ts';
+import { noiseTile } from '../../src/render/noise.ts';
 import { LAYERS, paintCell } from '../../src/render/palette.ts';
 import { surfGeometry } from '../../src/render/ribbons.ts';
 import { drawnGeometry, riverGeometry } from '../../src/render/rivers.ts';
-import { cloudAt, cloudsOver, propAt, Scenery, type Prop } from '../../src/render/scenery.ts';
 import { BIOME } from '../../src/sim/biomes.ts';
 import { BIOME_LIMITS, PLANET_RADIUS_KM } from '../../src/sim/constants.ts';
 import { findReaches, RiverCourse } from '../../src/sim/course.ts';
-import { emptyDrawing } from '../../src/sim/drawing.ts';
+import { emptyDrawing, UNPAINTED } from '../../src/sim/drawing.ts';
 import { getGrid, RING, ringSize } from '../../src/sim/grid.ts';
 import { LAKE } from '../../src/sim/hydrology.ts';
 import { findRidgeSite, raiseRidge, toLocal } from '../../src/sim/scenarios.ts';
@@ -23,60 +23,94 @@ const site = findRidgeSite(grid, before.ocean, 1);
 raiseRidge(grid, elevation, site, 3500);
 const after = simulateClimate(grid, elevation, DEFAULT_SETTINGS);
 
-function count(climate: Climate, wanted: (prop: Prop, cell: number) => boolean): number {
-  let total = 0;
-  for (let i = 0; i < grid.cellCount; i++) {
-    const found = propAt(grid, climate, i);
-    if (found && wanted(found.prop, i)) total++;
-  }
-  return total;
+const unpainted = new Uint8Array(grid.cellCount).fill(UNPAINTED);
+function look(climate: Climate | undefined, heightM: Float32Array, paint = unpainted): Look {
+  const found = emptyLook(grid.cellCount);
+  readLook(grid, climate, heightM, paint, found);
+  return found;
 }
+const seen = look(after, after.heightM), seenBefore = look(before, before.heightM);
+const isLake = (i: number): boolean => after.hydrology.lake[i] === LAKE.open || after.hydrology.lake[i] === LAKE.closed;
+const cells = Array.from({ length: grid.cellCount }, (_, i) => i);
+const mean = (values: number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
 
-test('plants stand only where the climate suits them, and never in water', () => {
-  const home: Readonly<Partial<Record<Prop, number>>> = {
-    pine: BIOME.borealForest, tree: BIOME.temperateForest, jungle: BIOME.rainforest,
-    acacia: BIOME.savanna, cactus: BIOME.desert, bush: BIOME.grassland,
-  };
-  for (const [prop, biome] of Object.entries(home)) {
-    expect(count(after, (p) => p === prop), prop).toBeGreaterThan(0);
-    expect(count(after, (p, i) => p === prop && after.biome[i] !== biome), prop).toBe(0);
-  }
-  expect(count(after, (_, i) => after.ocean[i] === 1 || after.hydrology.lake[i] !== 0)).toBe(0);
-  expect(count(after, (p, i) => p !== 'peak' && after.hydrology.river[i] === 1)).toBe(0);
-});
-
-test('raising a ridge raises peaks', () => {
-  const peaks = (climate: Climate): number => count(climate, (prop) => prop === 'peak');
-  expect(peaks(after)).toBeGreaterThan(peaks(before) + 5);
-});
-
-test('the same world always gets the same scenery', () => {
-  const list = (): unknown[] => Array.from({ length: grid.cellCount }, (_, i) => propAt(grid, after, i));
-  expect(list()).toEqual(list());
-});
-
-test('clouds hang only where it rains', () => {
-  const clouds = cloudsOver(after, 30);
-  expect(clouds.length).toBeGreaterThan(10);
-  for (const { cell } of clouds) {
-    expect(after.moisture.rainfallMm[cell]).toBeGreaterThan(1000);
-    expect(after.biome[cell]).not.toBe(BIOME.desert);
-  }
-});
-
-test('clouds gather on the windy side of a ridge', () => {
-  let windy = 0, sheltered = 0;
-  for (const cloud of cloudsOver(after, 30)) {
-    for (let age = 0; age < 1; age += 0.02) {
-      const { place, size } = cloudAt(grid, after, cloud, age);
-      const at = toLocal(site, place.x, place.y, place.z);
-      if (!at || Math.abs(at.left) > 1200 || Math.abs(at.ahead) > 1500) continue;
-      if (at.ahead < 0) windy += size;
-      else sheltered += size;
+test('trees stand only where the climate suits them, and never in water or high up', () => {
+  const woods: readonly number[] = [BIOME.borealForest, BIOME.temperateForest, BIOME.rainforest];
+  const bare: readonly number[] = [BIOME.ice, BIOME.tundra, BIOME.desert];
+  let wooded = 0;
+  for (const i of cells) {
+    const trees = seen.cover[4 * i]!, biome = after.biome[i]!;
+    if (after.ocean[i] || isLake(i) || bare.includes(biome) || after.heightM[i]! > 3000) expect(trees, `cell ${i}`).toBe(0);
+    else if (woods.includes(biome) && after.heightM[i]! < 1900) {
+      expect(trees, `cell ${i}`).toBeGreaterThan(0.8);
+      wooded++;
     }
   }
-  expect(windy).toBeGreaterThan(0);
-  expect(windy).toBeGreaterThan(5 * sheltered);
+  expect(wooded).toBeGreaterThan(100);
+});
+
+test('raising a ridge puts snow on it', () => {
+  const snowy = (of: Look): number => cells.filter((i) => of.cover[4 * i + 1]! > 0.4 && after.biome[i] !== BIOME.ice && before.biome[i] !== BIOME.ice).length;
+  expect(snowy(seen)).toBeGreaterThan(snowy(seenBefore) + 5);
+});
+
+test('the shore follows the simulation, and land keeps its colour up to the beach', () => {
+  for (const i of cells) {
+    const isWater = after.ocean[i] === 1 || isLake(i), [r, g, b, land] = seen.ground.subarray(4 * i, 4 * i + 4);
+    expect(land).toBe(isWater ? 0 : 1);
+    // Even a lone island or pond stays on its own side of the shore.
+    expect(Math.sign(seen.shape[4 * i + 1]!), `cell ${i}`).toBe(isWater ? -1 : 1);
+    // Colours are blended by their share of land, so water must not add any.
+    if (isWater) expect([r, g, b]).toEqual([0, 0, 0]);
+    else expect(Math.min(r!, g!, b!)).toBeGreaterThan(0);
+  }
+});
+
+test('what the visitor paints shows at once, before the climate has caught up', () => {
+  const i = cells.find((cell) => after.biome[cell] === BIOME.desert && after.heightM[cell]! < 1000)!;
+  const paint = unpainted.slice().fill(BIOME.rainforest, i, i + 1);
+  expect(seen.cover[4 * i]).toBe(0);
+  expect(look(after, after.heightM, paint).cover[4 * i]).toBe(1);
+  // New land in the sea is bare, and has no trees until the climate says so.
+  const sea = cells.find((cell) => after.ocean[cell] === 1 && after.biome[cell] === BIOME.ocean)!, heightM = after.heightM.slice();
+  heightM[sea] = 300;
+  const raised = look(after, heightM);
+  expect([raised.ground[4 * sea + 3], raised.cover[4 * sea]]).toEqual([1, 0]);
+  // Before the first climate there is only sea and bare land.
+  const early = look(undefined, after.heightM);
+  expect(cells.filter((cell) => early.cover[4 * cell]! > 0 || early.cover[4 * cell + 3]! > 0)).toEqual([]);
+});
+
+test('sea ice thins out toward open water', () => {
+  const ice = cells.map((i) => seen.cover[4 * i + 2]!);
+  expect(ice.filter((amount) => amount > 0.95).length).toBeGreaterThan(20);
+  expect(ice.filter((amount) => amount > 0.05 && amount < 0.95).length).toBeGreaterThan(20);
+  expect(cells.filter((i) => seen.ground[4 * i + 3] === 1 && ice[i]! > 0)).toEqual([]);
+});
+
+test('clouds hang only where it rains, and gather on the windy side of a ridge', () => {
+  const windy: number[] = [], sheltered: number[] = [];
+  for (const i of cells) {
+    const cloud = seen.cover[4 * i + 3]!;
+    if (after.moisture.rainfallMm[i]! < 250) expect(cloud, `cell ${i}`).toBe(0);
+    const at = toLocal(site, grid.centers[3 * i]!, grid.centers[3 * i + 1]!, grid.centers[3 * i + 2]!);
+    if (!at || Math.abs(at.left) > 1200 || Math.abs(at.ahead) > 1500) continue;
+    (at.ahead < 0 ? windy : sheltered).push(cloud);
+  }
+  expect(mean(windy)).toBeGreaterThan(0.1);
+  expect(mean(windy)).toBeGreaterThan(5 * mean(sheltered));
+});
+
+test('the noise repeats without a seam, and is the same every time', () => {
+  const { data, width } = noiseTile().image as { data: Uint16Array; width: number };
+  expect(noiseTile().image.data).toEqual(data);
+  const soft = (x: number, y: number): number => THREE.DataUtils.fromHalfFloat(data[4 * (x + width * y)]!);
+  let across = 0, inside = 0;
+  for (let y = 0; y < width; y++) {
+    across = Math.max(across, Math.abs(soft(0, y) - soft(width - 1, y)));
+    for (let x = 1; x < width; x++) inside = Math.max(inside, Math.abs(soft(x, y) - soft(x - 1, y)));
+  }
+  expect(across).toBeLessThanOrEqual(1.2 * inside);
 });
 
 test('lakes and seas are painted exactly where the simulation has water', () => {
@@ -94,33 +128,6 @@ test('lakes and seas are painted exactly where the simulation has water', () => 
     if (after.ocean[i]) expect(out[2]).toBeGreaterThan(out[0]!);
   }
   expect(lakes).toBeGreaterThan(5);
-});
-
-test('new scenery grows in once, and stands at once for reduced motion', () => {
-  /** When each prop on show was planted, on the scenery's own clock, by place. */
-  const planted = (scenery: Scenery): Map<string, number> => {
-    const found = new Map<string, number>();
-    for (const mesh of scenery.group.children.slice(0, -2) as THREE.Mesh[]) {
-      const place = mesh.geometry.getAttribute('place'), look = mesh.geometry.getAttribute('look');
-      for (let n = 0; n < place.count; n++) found.set(`${place.getW(n)}`, look.getZ(n));
-    }
-    return found;
-  };
-  const lively = new Scenery(grid, new CellTextures(grid), 0, false);
-  lively.animate(5);
-  lively.update(before);
-  const first = planted(lively);
-  expect(first.size).toBeGreaterThan(100);
-  for (const born of first.values()) expect(born).toBeGreaterThanOrEqual(5);
-  lively.animate(5);
-  lively.update(before);
-  expect(planted(lively)).toEqual(first);
-  lively.update(after);
-  expect([...planted(lively).values()].some((born) => born >= 10)).toBe(true);
-
-  const still = new Scenery(grid, new CellTextures(grid), 0, true);
-  still.update(after);
-  for (const born of planted(still).values()) expect(born).toBeLessThan(-1);
 });
 
 test('surf runs along every border of land and sea, and nowhere else', () => {

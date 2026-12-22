@@ -141,7 +141,7 @@ flowchart LR
 
 ## Does it work on Earth?
 
-![The real Earth in the simulation: the Sahara is desert, but the Congo Basin is savanna](docs/milestone-4/earth.png)
+![The real Earth in the simulation: the Sahara is desert, but the Congo Basin is savanna](docs/earth.jpg)
 
 The same simulation, with nothing adjusted, runs on Earth's real terrain. Twelve
 well-known regions, their boundaries and the expected results were written down in
@@ -188,20 +188,23 @@ To see it, open **Look inside** and press **Load the real Earth**. You can sculp
 
 ## What the picture shows
 
-Nothing is placed for looks. Everything on the planet is read from the simulation
-and your drawing, in [src/render](src/render). The page opens on the biomes map. All six maps show bare
-hexagons, and the **Natural** view adds trees, peaks and clouds.
+The page opens on the biomes map. All six maps show bare hexagons, one colour per
+cell. The **Natural** view shows the same planet as it might look from space. Both
+are drawn by [src/render](src/render), and read everything from the simulation and
+your drawing.
 
-| On screen | Where it comes from |
+| In the natural view | Where it comes from |
 |---|---|
-| Ground colour | the biome, or the chosen map |
-| Trees, cacti and bushes | the biome of the cell they stand on |
-| Snowy peaks | ground above 2,400 m |
-| Rivers and lakes | the lines and lakes you drew, and with Living climate on, the cells where the simulation has them; rivers get wider with the water they carry, and their ripples move downstream |
-| Clouds | places with more than 1,300 mm of rain a year, more of them where it is wetter; they drift with the wind |
+| Ground, forests and savanna trees | the biome, blended from cell to cell |
+| Mountains | the height of the ground; bare rock where it is steep |
+| Snow | ice and tundra, and ground from about 2,300 m up, more of it the higher it gets |
+| Sea and ice | the depth of the water, and the cells that are frozen |
+| Rivers and lakes | the lines and lakes you drew, and with Living climate on, the cells where the simulation has them; rivers get wider with the water they carry |
+| Clouds and their shadows | places with more than 250 mm of rain a year, more of them where it is wetter; they drift with the wind |
 
-One tree stands for a whole forest, and heights are exaggerated. Which cells of a
-forest get a tree is a fixed random choice, so the same world always looks the same.
+Cells are about 120 km apart, so anything finer is made up: single treetops, the
+ridges on a mountain, the wiggles of a coast, waves. That texture is fixed, so the
+same world always looks the same. Heights are exaggerated.
 
 ## How it stays quick
 
@@ -211,9 +214,8 @@ when you let go. The quick pass starts from the last full result and adds only w
 your edit changed, or the whole planet would shift colour at every drag. Newer work replaces older work, and a late result is dropped, so
 the climate on screen never belongs to an earlier world.
 
-When frames run slow, the page draws fewer pixels, trees and clouds, and brings
-them back when there is room. The climate itself stays the same. Nothing runs while
-the tab is hidden.
+When frames run slow, the page draws fewer pixels, and brings them back when there
+is room. The climate itself stays the same. Nothing runs while the tab is hidden.
 
 ## For everyone
 
@@ -241,11 +243,11 @@ The targets were set before the code was written. Every measurement is in
 | Warmth | ice never grows as the planet warms | 0 of 80 steps |
 | Same input, same planet | identical results on one machine and browser | identical |
 | Shared worlds | at least 99% matching biomes in Chromium, Firefox and WebKit | 100% |
-| Speed, laptop | brush under 100 ms, climate under 2 s | worst in one run: brush 69 ms, climate 815 ms |
+| Speed, laptop | brush under 100 ms, climate under 2 s | worst in one run: brush 56 ms, climate 455 ms |
 | Smoothness, laptop | about 60 frames a second at full detail | 60, also while sculpting |
 | Speed and smoothness, phone | climate under 5 s, at least 30 frames a second | **not measured yet** |
 | Robustness | 1,000 random edits without a crash or bad value | 0 faults |
-| First load | under 2 MB compressed | 180 KB |
+| First load | under 2 MB compressed | 187 KB |
 | Earth check | 9 of 12 known regions | 10 of 12 |
 
 | Command | What it checks | Time on an Apple M4 |

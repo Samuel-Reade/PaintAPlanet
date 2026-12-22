@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { choose, frameDrawn, openPlanet, readState, settled } from './planet.ts';
+import { choose, frameDrawn, openPlanet, readState, settled, showNatural } from './planet.ts';
 
 const LAND = { x: 540, y: 260 };
 
@@ -122,32 +122,31 @@ test('the lab shows a map, a scale with its unit, and a reading in words for eac
   expect(errors).toEqual([]);
 });
 
-test('the page shows bare cells, and only the natural view adds trees, peaks and clouds', async ({ page }) => {
+test('the page shows bare cells, and only the natural view looks like a planet from space', async ({ page }) => {
   await openPlanet(page);
-  const hasScenery = () => page.evaluate(() => (window.planet.globe as unknown as { scenery: { group: { visible: boolean } } }).scenery.group.visible);
+  const isNatural = () => page.evaluate(() => window.planet.globe.isNatural);
   const show = (layer: string) => page.locator('#layer label', { has: page.locator(`[value="${layer}"]`) }).click();
   await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
   await expect(page.locator('#legend')).toContainText('Rainforest');
-  expect(await hasScenery()).toBe(false);
+  expect(await isNatural()).toBe(false);
   await expect(page.locator('#clouds')).toBeHidden();
-  await show('natural');
-  expect(await hasScenery()).toBe(true);
+  await showNatural(page);
   await expect(page.locator('#clouds')).toBeVisible();
   for (const layer of ['height', 'temperature', 'wind', 'rainfall', 'rivers', 'biome']) {
     await show(layer);
-    expect(await hasScenery(), layer).toBe(false);
+    expect(await isNatural(), layer).toBe(false);
   }
-  // Neither a new climate nor the lab may bring the trees back.
+  // Neither a new climate nor the lab may bring it back.
   await page.locator('#new-world').click();
   await settled(page);
-  expect(await hasScenery()).toBe(false);
+  expect(await isNatural()).toBe(false);
   await page.locator('#look').click();
   for (const step of await page.locator('#steps summary').all()) {
     await step.click();
-    expect(await hasScenery(), (await step.textContent())!).toBe(false);
+    expect(await isNatural(), (await step.textContent())!).toBe(false);
   }
   await page.locator('#close-lab').click();
-  expect(await hasScenery()).toBe(false);
+  expect(await isNatural()).toBe(false);
 });
 
 test('the lab and its maps work from the keyboard alone', async ({ page }) => {
