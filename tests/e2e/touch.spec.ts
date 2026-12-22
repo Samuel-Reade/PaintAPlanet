@@ -200,7 +200,7 @@ test('a tap explains the place, one panel at a time', async ({ page }) => {
 test('every control fits a 360 px phone and is big enough to press', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await openPlanet(page);
-  const all = page.locator('button, #tools label, #layer label, .switch, input[type="range"], #share-link, summary');
+  const all = page.locator('button, #tools label, #biomes label, #layer label, .switch, input[type="range"], #share-link, summary');
   const check = async (): Promise<void> => {
     for (const control of await all.all()) {
       if (!await control.isVisible()) continue;
@@ -220,6 +220,8 @@ test('every control fits a 360 px phone and is big enough to press', async ({ pa
   await check();
   await page.locator('#world summary').click();
   await page.locator('#share').click();
+  // Only this view has clouds to switch.
+  await page.locator('#layer label', { hasText: 'Natural' }).click();
   await check();
   await page.locator('#look').click();
   await check();

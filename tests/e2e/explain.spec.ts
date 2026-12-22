@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { frameDrawn, openPlanet, readState, settled } from './planet.ts';
+import { choose, frameDrawn, openPlanet, readState, settled } from './planet.ts';
 
 const LAND = { x: 540, y: 260 };
 
@@ -49,6 +49,7 @@ test('raising mountains upwind changes what the card says', async ({ page }) => 
   await page.mouse.click(LAND.x, LAND.y);
   const rain = card(page).locator('dd').nth(2);
   const wet = await rain.textContent();
+  await choose(page, 'raise');
   await page.mouse.move(620, 170);
   await page.mouse.down();
   await page.mouse.move(626, 390, { steps: 22 });
@@ -116,33 +117,37 @@ test('the lab shows a map, a scale with its unit, and a reading in words for eac
   await page.locator('#close-lab').click();
   await expect(lab).toBeHidden();
   await expect(page.locator('#look')).toBeFocused();
-  await expect(page.locator('#layer input[value="natural"]')).toBeChecked();
+  await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
   await expect(page.locator('#world #legend')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test('maps are bare cells, and only the natural view has trees, peaks and clouds', async ({ page }) => {
+test('the page shows bare cells, and only the natural view adds trees, peaks and clouds', async ({ page }) => {
   await openPlanet(page);
   const hasScenery = () => page.evaluate(() => (window.planet.globe as unknown as { scenery: { group: { visible: boolean } } }).scenery.group.visible);
+  const show = (layer: string) => page.locator('#layer label', { has: page.locator(`[value="${layer}"]`) }).click();
+  await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
+  await expect(page.locator('#legend')).toContainText('Rainforest');
+  expect(await hasScenery()).toBe(false);
+  await expect(page.locator('#clouds')).toBeHidden();
+  await show('natural');
   expect(await hasScenery()).toBe(true);
-  for (const layer of ['biome', 'height', 'temperature', 'wind', 'rainfall', 'rivers']) {
-    await page.locator('#layer label', { has: page.locator(`[value="${layer}"]`) }).click();
+  await expect(page.locator('#clouds')).toBeVisible();
+  for (const layer of ['height', 'temperature', 'wind', 'rainfall', 'rivers', 'biome']) {
+    await show(layer);
     expect(await hasScenery(), layer).toBe(false);
   }
-  // New climates must not bring the trees back.
-  await page.locator('#layer label', { hasText: 'Biomes' }).click();
+  // Neither a new climate nor the lab may bring the trees back.
   await page.locator('#new-world').click();
   await settled(page);
   expect(await hasScenery()).toBe(false);
-  await expect(page.locator('#legend')).toContainText('Rainforest');
-  // In the lab, the trees arrive with the last step.
   await page.locator('#look').click();
-  await page.locator('#steps summary', { hasText: '7. Biomes' }).click();
-  await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
+  for (const step of await page.locator('#steps summary').all()) {
+    await step.click();
+    expect(await hasScenery(), (await step.textContent())!).toBe(false);
+  }
+  await page.locator('#close-lab').click();
   expect(await hasScenery()).toBe(false);
-  await page.locator('#steps summary', { hasText: '8. Growth' }).click();
-  await expect(page.locator('#layer input[value="natural"]')).toBeChecked();
-  expect(await hasScenery()).toBe(true);
 });
 
 test('the lab and its maps work from the keyboard alone', async ({ page }) => {

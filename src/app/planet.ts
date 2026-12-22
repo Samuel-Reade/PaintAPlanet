@@ -3,17 +3,17 @@ import { readEarth } from '../earth/earth.ts';
 import earthUrl from '../earth/elevation.bin?url';
 import { DetailGovernor, DETAILS } from '../render/detail.ts';
 import { Globe } from '../render/globe.ts';
-import { LAYERS, readLayer, type Layer } from '../render/palette.ts';
+import { biomeStyle, LAYERS, OPENING_LAYER, readLayer } from '../render/palette.ts';
 import { graphics } from '../render/support.ts';
 import { encodeWorld, WorldFormatError } from '../share/codec.ts';
 import { linkTo, worldInFile, worldInFragment } from '../share/link.ts';
+import { BIOME } from '../sim/biomes.ts';
 import { BRUSH, GRID_LEVEL } from '../sim/constants.ts';
 import { describePlace } from '../sim/explain.ts';
 import { getGrid, nearestCell } from '../sim/grid.ts';
-import { findOcean } from '../sim/ocean.ts';
 import { findRidgeSite } from '../sim/scenarios.ts';
-import type { Climate } from '../sim/simulate.ts';
-import { DEFAULT_SETTINGS, EARTH_SEED, type Tool, type World } from '../sim/world.ts';
+import { findShore, type Climate } from '../sim/simulate.ts';
+import { DEFAULT_SETTINGS, EARTH_SEED, OCEAN_SEED, type Brush, type Tool, type World } from '../sim/world.ts';
 import { Bench } from '../ui/bench.ts';
 import { makeWayForPanel, smallScreen } from '../ui/find.ts';
 import { Gestures, listen } from '../ui/gestures.ts';
@@ -25,10 +25,12 @@ import { Sound } from '../ui/sound.ts';
 import { showStill } from '../ui/still.ts';
 import { ClimateScheduler, type WorkerLike } from '../worker/scheduler.ts';
 
-/** Picked by hand from 60 because its largest continent starts out green. */
-const OPENING_SEED = 53;
-/** Repeated in style.css, where the brush bar takes the same colours. */
-const CURSOR_COLOR: Readonly<Record<Tool, number>> = { raise: 0xf6c667, lower: 0x86cbe4, smooth: 0xf4efe4 };
+/** Nothing but sea, and a climate that leaves everything where the visitor puts it. */
+const OPENING_WORLD: World = { seed: OCEAN_SEED, settings: { ...DEFAULT_SETTINGS, living: false }, strokes: [] };
+/** Repeated in style.css, where the brush bar takes the same colours. Biomes use their own colour. */
+const CURSOR_COLOR: Readonly<Record<Exclude<Tool, 'biome'>, number>> = {
+  land: 0xb4d877, water: 0x6cb6ea, river: 0x5fd0ee, raise: 0xf6c667, lower: 0xe3a98c, smooth: 0xf4efe4,
+};
 /** Adds to a resting keyboard brush this often, ms. */
 const KEYBOARD_LINGER_MS = 200;
 const TURN_HINT = window.matchMedia('(pointer: coarse)').matches
@@ -36,9 +38,17 @@ const TURN_HINT = window.matchMedia('(pointer: coarse)').matches
   : 'Drag the background, or right-drag, to turn the planet.';
 /** How long the graphics chip may take to come back before the visitor is told to reload, ms. */
 const PICTURE_PATIENCE_MS = 5000;
+const BIOME_HINT = 'Now pick a biome and drag it over your land. Stay in one spot to raise mountains.';
+/** Shown when a drag did nothing, because there was only sea. */
+const NEEDS_LAND_HINT = {
+  river: 'Rivers need land. Draw some first, then drag from the source down to the sea.',
+  lake: 'Lakes need land around them. Draw some land first.',
+} as const;
 const TAP_HINT = `${window.matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} any place to see why it looks that way.`;
 /** Where to look first on Earth: the Sahara and Europe. */
 const EARTH_VIEW = [0.2, 0.42, 0.88] as const;
+/** Where to look on a planet without land. Warm water, so that new land there turns green. */
+const SEA_VIEW = [0, 0.36, 0.93] as const;
 
 // Phones and computers without a graphics chip get a quarter of the cells, which keeps them quick.
 const isPhone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
@@ -65,9 +75,8 @@ function readAddress(): { world?: World; problem?: string } {
 const address = readAddress();
 // Earth's terrain has to be fetched first, so that world opens a moment later.
 const opening = address.world && address.world.seed !== EARTH_SEED ? address.world : undefined;
-const session = new Session(
-  grid, opening?.seed ?? OPENING_SEED, opening?.settings ?? DEFAULT_SETTINGS, opening?.strokes,
-);
+const { seed, settings: openingSettings, strokes } = opening ?? OPENING_WORLD;
+const session = new Session(grid, seed, openingSettings, strokes);
 
 let climate: Climate | undefined;
 const scheduler = new ClimateScheduler({
@@ -90,13 +99,21 @@ let change: 'none' | 'live' | 'done' = 'done';
 function settle(): void {
   change = 'done';
   bench.show(session.settings, session.canUndo, session.canRedo);
+  showWind();
   shareBox.close();
 }
 
 function faceMainland(glide: boolean): void {
-  const { seaLevelM, spin } = session.settings;
-  const ocean = findOcean(grid, session.elevationM.map((e) => e - seaLevelM));
-  globe.orbit.face(...findRidgeSite(grid, ocean, spin).origin, glide);
+  const { elevationM, settings, drawing } = session;
+  const { ocean } = findShore(grid, elevationM, settings, drawing.paint);
+  const view = ocean.includes(0) ? findRidgeSite(grid, ocean, settings.spin).origin : SEA_VIEW;
+  globe.orbit.face(...view, glide);
+}
+
+let wantsWind = true;
+/** Arrows only say something where the wind has a say. */
+function showWind(): void {
+  globe.windVisible = wantsWind && session.settings.living;
 }
 
 /** Replaces the world with one from a link, a file or the Earth button. */
@@ -125,7 +142,7 @@ async function tryToOpen(find: () => World | Promise<World>): Promise<void> {
 }
 
 /** The map on display. */
-let layer: Layer = 'natural';
+let layer = OPENING_LAYER;
 /** The place the visitor asked about, if any. */
 let pin: { readonly at: readonly [number, number, number]; readonly cell: number } | undefined;
 
@@ -147,6 +164,13 @@ function dropPin(): void {
   card.hide();
 }
 
+function startOver(seed: number): void {
+  session.newWorld(seed);
+  dropPin();
+  settle();
+  faceMainland(true);
+}
+
 const card = new PlaceCard(dropPin);
 const sound = new Sound();
 
@@ -165,12 +189,13 @@ const bench = new Bench({
     session.commitDraft();
     settle();
   },
-  newWorld: () => {
-    session.newWorld(1 + Math.floor(Math.random() * 999_999));
-    dropPin();
+  live: (on) => {
+    session.draft({ living: on });
+    session.commitDraft();
     settle();
-    faceMainland(true);
   },
+  blankWorld: () => startOver(OCEAN_SEED),
+  newWorld: () => startOver(1 + Math.floor(Math.random() * 999_999)),
   undo: () => {
     if (session.undo()) settle();
   },
@@ -181,7 +206,10 @@ const bench = new Bench({
     layer = chosen;
     globe.setLayer(chosen);
   },
-  showWind: (visible) => { globe.windVisible = visible; },
+  showWind: (visible) => {
+    wantsWind = visible;
+    showWind();
+  },
   showClouds: (visible) => { globe.cloudsVisible = visible; },
   playSound: (on) => { sound.on = on; },
   brushChanged: () => refreshCursor(),
@@ -190,7 +218,7 @@ const bench = new Bench({
 const shareBox = new ShareBox({
   link: () => linkTo(session.world, location.href),
   file: () => ({
-    name: `pocket-planet-${session.world.seed === EARTH_SEED ? 'earth' : session.world.seed}.planet`,
+    name: `pocket-planet-${{ [EARTH_SEED]: 'earth', [OCEAN_SEED]: 'drawn' }[session.world.seed] ?? session.world.seed}.planet`,
     bytes: encodeWorld(session.world),
   }),
   openFile: (file) => void tryToOpen(() => worldInFile(file)),
@@ -207,35 +235,56 @@ let cursor: { x: number; y: number } | 'center' | null = null;
 
 function refreshCursor(): void {
   const at = cursor === null ? null : cursor === 'center' ? globe.orbit.center : globe.pick(cursor.x, cursor.y);
-  const { tool, radius } = bench.brush;
-  globe.setCursor(at, radius * BRUSH.radiusStepKm, CURSOR_COLOR[tool]);
+  const { brush } = bench;
+  globe.setCursor(at, brush.radius * BRUSH.radiusStepKm, cursorColor(brush));
   // Without a pointer on the planet, read the place that was asked about.
   const cell = at ? nearestCell(grid, ...at) : pin?.cell;
   if (climate && cell !== undefined) {
     const height = session.elevationM[cell]! - session.settings.seaLevelM;
-    bench.read(`${at ? 'Under the brush' : 'At the pin'}: ${readLayer(grid, climate, layer, cell, height)}`);
+    const reading = readLayer(grid, climate, layer, cell, height);
+    // Biomes say nothing about height, which is what a brush that stays in one spot changes.
+    const showsHeight = (layer === 'biome' || layer === 'natural') && height >= 0;
+    bench.read(`${at ? 'Under the brush' : 'At the pin'}: ${reading}${showsHeight ? `, ${Math.round(height).toLocaleString('en')} m` : ''}`);
   } else {
     bench.read(`${LAYERS[layer].label}: point at the planet to read it`);
   }
 }
 
-let hasSculpted = false, hasTurned = false, hasAsked = false;
+/** The brush outline takes the biome's colour, a little lighter so that dark forests show on the sea. */
+function cursorColor({ tool, biome }: Brush): number {
+  if (tool !== 'biome') return CURSOR_COLOR[tool];
+  return biomeStyle(biome!).color.reduce<number>((sum, part) => sum * 256 + Math.round(part + (255 - part) * 0.25), 0);
+}
+
+let strokesDone = 0, hasTurned = false, hasAsked = false;
 
 function beginStroke(): void {
   session.beginStroke(bench.brush);
 }
 
 function finishStroke(): void {
-  session.endStroke();
+  const { tool, biome } = bench.brush;
+  const hasWorked = session.endStroke();
   settle();
-  if (!hasSculpted) bench.hint(TURN_HINT);
-  hasSculpted = true;
+  if (!hasWorked) {
+    if (tool === 'river') bench.hint(NEEDS_LAND_HINT.river);
+    else if (biome === BIOME.lake) bench.hint(NEEDS_LAND_HINT.lake);
+    return;
+  }
+  strokesDone++;
+  if (strokesDone === 1) bench.hint(BIOME_HINT);
+  else if (!hasTurned) bench.hint(TURN_HINT);
+  else if (hasAsked) bench.hint('');
 }
 
-function moveStroke(x: number, y: number): void {
+function moveStroke(x: number, y: number): boolean {
   const at = globe.pick(x, y);
   if (!at) session.liftBrush();
-  else if (session.moveBrush(...at)) sculpted();
+  else if (session.moveBrush(...at)) {
+    sculpted();
+    return true;
+  }
+  return false;
 }
 
 /** The brush changed the ground. */
@@ -245,8 +294,8 @@ function sculpted(): void {
 }
 
 function noticeTurn(): void {
-  if (hasSculpted && !hasTurned) bench.hint(hasAsked ? '' : TAP_HINT);
-  hasTurned = hasSculpted;
+  if (strokesDone > 0 && !hasTurned) bench.hint(hasAsked ? '' : TAP_HINT);
+  hasTurned = strokesDone > 0;
 }
 
 const gestures = new Gestures({
@@ -258,7 +307,7 @@ const gestures = new Gestures({
   },
   strokeMove: (x, y) => {
     cursor = { x, y };
-    moveStroke(x, y);
+    return moveStroke(x, y);
   },
   strokeLinger: () => {
     if (session.linger()) sculpted();
@@ -328,9 +377,9 @@ function frame(now: number): void {
   gestures.tick(now);
   keyboard.tick(now, seconds);
   if (change !== 'none') {
-    const { settings, elevationM } = session;
-    globe.setTerrain(elevationM, settings.seaLevelM);
-    scheduler.update({ gridLevel, elevationM, settings }, change === 'live');
+    const { settings, elevationM, drawing } = session;
+    globe.setTerrain(elevationM, settings.seaLevelM, drawing.paint);
+    scheduler.update({ gridLevel, elevationM, drawing, settings }, change === 'live');
     change = 'none';
   }
   refreshCursor();

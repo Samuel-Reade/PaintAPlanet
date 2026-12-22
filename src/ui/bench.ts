@@ -1,4 +1,5 @@
-import { LAYERS, type Layer, type LegendEntry, type Rgb } from '../render/palette.ts';
+import { BIOMES, LAYERS, OPENING_LAYER, type BiomeEntry, type Layer, type LegendEntry, type Rgb } from '../render/palette.ts';
+import { BIOME, type Biome } from '../sim/biomes.ts';
 import { BRUSH } from '../sim/constants.ts';
 import { SETTING_LIMITS, type Brush, type Tool, type WorldSettings } from '../sim/world.ts';
 import { find, makeWayForPanel, narrowScreen } from './find.ts';
@@ -9,6 +10,11 @@ export interface BenchActions {
   /** The slider was released. */
   commitDraft(): void;
   reverseSpin(): void;
+  /** Whether wind and rain should decide what grows on unpainted land. */
+  live(on: boolean): void;
+  /** Starts over with nothing but sea. */
+  blankWorld(): void;
+  /** Starts over with random continents. */
   newWorld(): void;
   undo(): void;
   redo(): void;
@@ -16,11 +22,14 @@ export interface BenchActions {
   showWind(visible: boolean): void;
   showClouds(visible: boolean): void;
   playSound(on: boolean): void;
-  /** The tool, size or strength changed. */
+  /** The tool, biome, size or strength changed. */
   brushChanged(): void;
 }
 
-const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth'];
+/** In the order of the tray, and of the number keys. */
+const TOOLS: readonly Tool[] = ['land', 'water', 'river', 'raise', 'lower', 'smooth'];
+/** Under the living climate switch: what turning it on or off means. */
+const LIVING_NOTE = { on: 'Mountains change the rain, even far away.', off: 'Your edits change nothing far away.' } as const;
 
 /** The controls around the planet. Holds the brush; everything else is told. */
 export class Bench {
@@ -29,6 +38,7 @@ export class Bench {
   private readonly strength = find<HTMLInputElement>('strength');
   private readonly sea = find<HTMLInputElement>('sea');
   private readonly warmth = find<HTMLInputElement>('warmth');
+  private readonly living = find<HTMLInputElement>('living');
   private readonly spin = find<HTMLButtonElement>('spin');
   private readonly undo = find<HTMLButtonElement>('undo');
   private readonly redo = find<HTMLButtonElement>('redo');
@@ -44,6 +54,8 @@ export class Bench {
       Object.assign(slider, { min: String(limits.min), max: String(limits.max), step: String(limits.step) });
     }
     for (const slider of [this.size, this.strength]) fill(slider);
+    // Warm land first: a phone shows only the start of this row.
+    find('biomes').append(...BIOMES.filter(({ biome }) => biome !== BIOME.ocean).reverse().map(biomeChoice));
     find('layer').append(...(Object.keys(LAYERS) as Layer[]).map(layerChoice));
     // On small screens the planet matters more than the settings.
     makeWayForPanel(narrowScreen);
@@ -52,13 +64,15 @@ export class Bench {
     find('brush').addEventListener('input', (event) => {
       const input = event.target as HTMLInputElement;
       if (input.type === 'range') fill(input);
-      actions.brushChanged();
+      this.brushChanged();
     });
     for (const [slider, key] of [[this.sea, 'seaLevelM'], [this.warmth, 'warmthC']] as const) {
       slider.addEventListener('input', () => actions.draft({ [key]: Number(slider.value) }));
       slider.addEventListener('change', () => actions.commitDraft());
     }
+    this.living.addEventListener('change', () => actions.live(this.living.checked));
     this.spin.addEventListener('click', () => actions.reverseSpin());
+    find('blank-world').addEventListener('click', () => actions.blankWorld());
     find('new-world').addEventListener('click', () => actions.newWorld());
     this.undo.addEventListener('click', () => actions.undo());
     this.redo.addEventListener('click', () => actions.redo());
@@ -73,12 +87,16 @@ export class Bench {
     toggle('wind', (on) => actions.showWind(on));
     toggle('sound', (on) => actions.playSound(on));
     window.addEventListener('keydown', (event) => this.shortcut(event));
-    this.showLegend('natural');
+    this.showLegend(OPENING_LAYER);
+    this.markChoice();
   }
 
   get brush(): Brush {
-    const tool = document.querySelector<HTMLInputElement>('#tools input:checked')!.value as Tool;
-    return { tool, radius: Number(this.size.value), strength: Number(this.strength.value) };
+    const { value, dataset } = document.querySelector<HTMLInputElement>('#brush input[name="tool"]:checked')!;
+    const tool = value as Tool, strength = Number(this.strength.value);
+    // Rivers are one cell wide, and the strength sets how much water they carry.
+    const radius = tool === 'river' ? BRUSH.minRadius : Number(this.size.value);
+    return tool === 'biome' ? { tool, biome: Number(dataset.biome) as Biome, radius, strength } : { tool, radius, strength };
   }
 
   /** Brings every control in line with the world. */
@@ -87,6 +105,9 @@ export class Bench {
     this.warmth.value = String(settings.warmthC);
     for (const slider of [this.sea, this.warmth]) fill(slider);
     this.spin.dataset.toward = settings.spin === 1 ? 'east' : 'west';
+    this.living.checked = settings.living;
+    document.documentElement.dataset.weather = settings.living ? 'living' : 'steady';
+    find('living-note').textContent = LIVING_NOTE[settings.living ? 'on' : 'off'];
     find('sea-value').textContent = `${signed(settings.seaLevelM)} m`;
     find('warmth-value').textContent = `${signed(settings.warmthC)} °C`;
     this.undo.disabled = !canUndo;
@@ -118,12 +139,48 @@ export class Bench {
     list.classList.toggle('scale', unit !== undefined);
     list.dataset.unit = unit ?? '';
     list.style.setProperty('--scale', unit ? scaleGradient(legend) : null);
-    list.replaceChildren(...legend.map(({ label, color }) => {
+    list.replaceChildren(...legend.map((entry) => {
       const item = document.createElement('li');
-      if (!unit) item.style.setProperty('--swatch', css(color));
-      item.append(label);
+      item.append('biome' in entry ? this.legendButton(entry as BiomeEntry) : entry.label);
       return item;
     }));
+    this.markChoice();
+  }
+
+  /** The key to the biomes doubles as a way to pick one to draw. */
+  private legendButton({ biome, label, color }: BiomeEntry): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.biome = String(biome);
+    button.title = `Draw ${label.toLowerCase()}`;
+    button.style.setProperty('--swatch', css(color));
+    button.append(label);
+    button.addEventListener('click', () => this.chooseBiome(biome));
+    return button;
+  }
+
+  private chooseBiome(biome: Biome): void {
+    if (biome === BIOME.ocean) this.chooseTool('water');
+    else {
+      const choice = document.querySelector<HTMLInputElement>(`#biomes input[data-biome="${biome}"]`)!;
+      choice.checked = true;
+      choice.parentElement!.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      this.brushChanged();
+    }
+  }
+
+  private brushChanged(): void {
+    this.markChoice();
+    this.actions.brushChanged();
+  }
+
+  /** Keeps the key and the size slider in line with the tool. */
+  private markChoice(): void {
+    const { tool, biome } = this.brush, chosen = tool === 'water' ? BIOME.ocean : biome;
+    for (const button of find('legend').querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.biome === String(chosen)));
+    }
+    this.size.disabled = tool === 'river';
   }
 
   private shortcut(event: KeyboardEvent): void {
@@ -132,7 +189,7 @@ export class Bench {
     if (command && key === 'z') (event.shiftKey ? this.actions.redo : this.actions.undo)();
     else if (command && key === 'y') this.actions.redo();
     else if (command || event.altKey) return;
-    else if (key >= '1' && key <= '3') this.chooseTool(TOOLS[Number(key) - 1]!);
+    else if (key >= '1' && key <= '6') this.chooseTool(TOOLS[Number(key) - 1]!);
     else if (key === '[') this.resize(-3);
     else if (key === ']') this.resize(3);
     else return;
@@ -141,20 +198,30 @@ export class Bench {
 
   private chooseTool(tool: Tool): void {
     document.querySelector<HTMLInputElement>(`#tools input[value="${tool}"]`)!.checked = true;
-    this.actions.brushChanged();
+    this.brushChanged();
   }
 
   private resize(steps: number): void {
     this.size.value = String(Number(this.size.value) + steps);
     fill(this.size);
-    this.actions.brushChanged();
+    this.brushChanged();
   }
 }
 
 function layerChoice(layer: Layer): HTMLLabelElement {
   const choice = document.createElement('label'), input = document.createElement('input');
-  Object.assign(input, { type: 'radio', name: 'layer', value: layer, checked: layer === 'natural' });
+  Object.assign(input, { type: 'radio', name: 'layer', value: layer, checked: layer === OPENING_LAYER });
   choice.append(input, LAYERS[layer].label);
+  return choice;
+}
+
+function biomeChoice({ biome, label, color }: BiomeEntry): HTMLLabelElement {
+  const choice = document.createElement('label'), input = document.createElement('input'), name = document.createElement('span');
+  Object.assign(input, { type: 'radio', name: 'tool', value: 'biome' });
+  input.dataset.biome = String(biome);
+  choice.style.setProperty('--swatch', css(color));
+  name.textContent = label;
+  choice.append(input, name);
   return choice;
 }
 

@@ -1,4 +1,5 @@
-import { BIOME } from '../sim/biomes.ts';
+import { BIOME, type Biome } from '../sim/biomes.ts';
+import { isLandPaint, isSeaPaint, UNPAINTED } from '../sim/drawing.ts';
 import { windFrom } from '../sim/explain.ts';
 import type { Grid } from '../sim/grid.ts';
 import type { Climate } from '../sim/simulate.ts';
@@ -12,19 +13,26 @@ export interface LegendEntry {
   readonly below?: Rgb;
 }
 
-const BIOME_STYLE: Readonly<Record<number, LegendEntry>> = {
-  [BIOME.ocean]: { label: 'Ocean', color: [26, 120, 200] },
-  [BIOME.seaIce]: { label: 'Sea ice', color: [178, 224, 244] },
-  [BIOME.lake]: { label: 'Lake', color: [64, 184, 232] },
-  [BIOME.ice]: { label: 'Ice', color: [250, 252, 255] },
-  [BIOME.tundra]: { label: 'Tundra', color: [176, 168, 150] },
-  [BIOME.borealForest]: { label: 'Boreal forest', color: [30, 88, 98] },
-  [BIOME.temperateForest]: { label: 'Temperate forest', color: [84, 184, 74] },
-  [BIOME.grassland]: { label: 'Grassland', color: [176, 226, 92] },
-  [BIOME.desert]: { label: 'Desert', color: [255, 212, 122] },
-  [BIOME.savanna]: { label: 'Savanna', color: [218, 158, 44] },
-  [BIOME.rainforest]: { label: 'Rainforest', color: [14, 134, 66] },
-};
+export interface BiomeEntry extends LegendEntry {
+  readonly biome: Biome;
+}
+
+const BIOME_STYLE = {
+  [BIOME.ocean]: { biome: BIOME.ocean, label: 'Ocean', color: [26, 120, 200] },
+  [BIOME.seaIce]: { biome: BIOME.seaIce, label: 'Sea ice', color: [178, 224, 244] },
+  [BIOME.lake]: { biome: BIOME.lake, label: 'Lake', color: [64, 184, 232] },
+  [BIOME.ice]: { biome: BIOME.ice, label: 'Ice', color: [250, 252, 255] },
+  [BIOME.tundra]: { biome: BIOME.tundra, label: 'Tundra', color: [176, 168, 150] },
+  [BIOME.borealForest]: { biome: BIOME.borealForest, label: 'Boreal forest', color: [30, 88, 98] },
+  [BIOME.temperateForest]: { biome: BIOME.temperateForest, label: 'Temperate forest', color: [84, 184, 74] },
+  [BIOME.grassland]: { biome: BIOME.grassland, label: 'Grassland', color: [176, 226, 92] },
+  [BIOME.desert]: { biome: BIOME.desert, label: 'Desert', color: [255, 212, 122] },
+  [BIOME.savanna]: { biome: BIOME.savanna, label: 'Savanna', color: [218, 158, 44] },
+  [BIOME.rainforest]: { biome: BIOME.rainforest, label: 'Rainforest', color: [14, 134, 66] },
+} as const satisfies Readonly<Record<Biome, BiomeEntry>>;
+
+/** Every biome with its name and colour, in the order of the key. */
+export const BIOMES: readonly BiomeEntry[] = Object.values(BIOME_STYLE);
 
 type Stop = readonly [value: number, color: Rgb];
 
@@ -50,10 +58,13 @@ const FLOW: readonly Stop[] = [
 ];
 
 /**
- * The planet with its trees, peaks and clouds, and then the maps. Maps are bare
- * cells. Biomes have the same colours as the natural view, with nothing on them.
+ * The maps are bare cells. The natural view has the colours of the biomes, with
+ * trees, peaks and clouds on top.
  */
-export type Layer = 'natural' | 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers';
+export type Layer = 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers' | 'natural';
+
+/** The view the page opens with, and goes back to when the lab closes. */
+export const OPENING_LAYER: Layer = 'biome';
 
 export interface LayerStyle {
   readonly label: string;
@@ -63,17 +74,17 @@ export interface LayerStyle {
 }
 
 export const LAYERS: Readonly<Record<Layer, LayerStyle>> = {
-  natural: { label: 'Natural', legend: Object.values(BIOME_STYLE) },
-  biome: { label: 'Biomes', legend: Object.values(BIOME_STYLE) },
+  biome: { label: 'Biomes', legend: BIOMES },
   height: { label: 'Elevation', legend: legendOf(HEIGHT), unit: 'metres above sea level' },
   temperature: { label: 'Temperature', legend: legendOf(TEMPERATURE), unit: '°C, average over the year' },
   wind: { label: 'Wind', legend: legendOf(WIND), unit: 'metres per second' },
   rainfall: { label: 'Rainfall', legend: legendOf(RAIN), unit: 'mm per year' },
   rivers: { label: 'River flow', legend: legendOf(FLOW, (power) => 10 ** power), unit: 'cubic metres per second' },
+  natural: { label: 'Natural', legend: BIOMES },
 };
 
-export function biomeStyle(biome: number): LegendEntry {
-  return BIOME_STYLE[biome]!;
+export function biomeStyle(biome: number): BiomeEntry {
+  return BIOME_STYLE[biome as Biome];
 }
 
 /** What a map shows at one cell, in words, so that reading it never depends on colour. */
@@ -82,7 +93,7 @@ export function readLayer(grid: Grid, climate: Climate, layer: Layer, cell: numb
     value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   switch (layer) {
     case 'natural':
-    case 'biome': return BIOME_STYLE[climate.biome[cell]!]!.label;
+    case 'biome': return biomeStyle(climate.biome[cell]!).label;
     case 'height': return `${amount(heightM)} m`;
     case 'temperature': return `${amount(climate.temperatureC[cell]!, 1)} °C`;
     case 'wind': return `${amount(windSpeed(climate, cell), 1)} m/s from the ${windFrom(grid, climate, cell)}`;
@@ -120,17 +131,30 @@ const BARE_GROUND: Rgb = [216, 178, 124];
 
 /**
  * Writes one cell's colour as RGBA bytes. `heightM` is the height on display,
- * which runs ahead of the climate while the visitor is sculpting. Before the
- * first climate arrives there is only sea and bare ground to show.
+ * which runs ahead of the climate while the visitor is sculpting, and so does
+ * `paint`, what they drew there. Before the first climate arrives there is only
+ * sea and bare ground to show.
  */
 export function paintCell(
   climate: Climate | undefined, layer: Layer, cell: number, heightM: number, out: Uint8Array, offset: number,
+  paint: number = UNPAINTED,
 ): void {
-  const color = climate ? cellColor(climate, layer, cell, heightM) : heightM < 0 ? seaColor(heightM) : BARE_GROUND;
+  const showsBiomes = layer === 'biome' || layer === 'natural';
+  const color = (showsBiomes && drawnColor(paint, heightM))
+    || (climate ? cellColor(climate, layer, cell, heightM) : heightM < 0 ? seaColor(heightM) : BARE_GROUND);
   out[offset] = color[0];
   out[offset + 1] = color[1];
   out[offset + 2] = color[2];
   out[offset + 3] = 255;
+}
+
+/** What the visitor drew shows at once. The climate has no say in it. */
+function drawnColor(paint: number, heightM: number): Rgb | undefined {
+  if (heightM < 0) {
+    if (!isSeaPaint(paint)) return undefined;
+    return paint === BIOME.ocean ? seaColor(heightM) : biomeStyle(paint).color;
+  }
+  return isLandPaint(paint) || paint === BIOME.lake ? biomeStyle(paint).color : undefined;
 }
 
 function cellColor(climate: Climate, layer: Layer, cell: number, heightM: number): Rgb {
@@ -140,7 +164,7 @@ function cellColor(climate: Climate, layer: Layer, cell: number, heightM: number
       const biome = climate.biome[cell]!;
       if (climate.ocean[cell] && heightM >= 0) return BARE_GROUND;
       if (biome === BIOME.ocean) return seaColor(heightM);
-      return BIOME_STYLE[biome]!.color;
+      return biomeStyle(biome).color;
     }
     case 'rainfall': return ramp(RAIN, climate.moisture.rainfallMm[cell]!);
     case 'temperature': return ramp(TEMPERATURE, climate.temperatureC[cell]!);

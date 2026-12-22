@@ -6,10 +6,10 @@ import type { WorldSettings } from '../../src/sim/world.ts';
 import { record, seeds } from '../support/record.ts';
 
 const SETTINGS: readonly WorldSettings[] = [
-  { seaLevelM: 0, warmthC: 0, spin: 1 },
-  { seaLevelM: 0, warmthC: 10, spin: -1 },
-  { seaLevelM: 300, warmthC: -10, spin: 1 },
-  { seaLevelM: -300, warmthC: 0, spin: -1 },
+  { seaLevelM: 0, warmthC: 0, spin: 1, living: true },
+  { seaLevelM: 0, warmthC: 10, spin: -1, living: true },
+  { seaLevelM: 300, warmthC: -10, spin: 1, living: true },
+  { seaLevelM: -300, warmthC: 0, spin: -1, living: true },
 ];
 
 test('evaporation equals rainfall plus water still in the air', () => {

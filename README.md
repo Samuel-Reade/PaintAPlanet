@@ -4,9 +4,13 @@
 
 **Live site:** not published yet.
 
-Sculpt a small 3D world by hand and watch its climate respond. Raise a mountain
-range and a desert forms behind it. Nobody painted that desert, and no rule asks
-for it: the air lost its water climbing the mountains.
+Draw a small 3D world by hand. It starts as open sea: draw land and water, pick a
+biome and paint it on, raise mountains, and run rivers down to the coast.
+
+Then switch on **Living climate**, and wind and rain take over wherever you did not
+paint. Raise a mountain range and a desert forms behind it. Nobody painted that
+desert, and no rule asks for it: the air lost its water climbing the mountains. (The
+picture above shows this, in an earlier look of the page.)
 
 Everything runs in your browser. There is no server, account or tracking.
 
@@ -25,13 +29,46 @@ Node 22.18 or newer.
 
 | | Mouse | Touch | Keyboard |
 |---|---|---|---|
-| Sculpt | drag the planet | drag with one finger | Space, with arrows to move |
+| Draw | drag the planet | drag with one finger | Space, with arrows to move |
 | Turn | drag the background, or right-drag | two fingers, or drag the background | arrow keys |
 | Zoom | wheel | pinch | `+` and `-` |
 | Ask why | click | tap | Enter, for the place at the centre |
 
-`1`, `2` and `3` pick Raise, Lower and Smooth. `[` and `]` change the brush size.
-Ctrl or Cmd with `Z` undoes the last 100 changes.
+| Tool | Key | What a drag does |
+|---|---|---|
+| Land | `1` | brings land out of the sea, then raises it |
+| Water | `2` | cuts sea into land, then deepens it |
+| River | `3` | digs a river along the drag, from its source to the sea or a lake |
+| Raise, Lower, Smooth | `4` `5` `6` | shape the ground without changing what covers it |
+| A biome | | paints that biome, and raises the land under it |
+
+**Pick a biome** in the tray, or click it in the key to the map. What you paint stays
+as you painted it, whatever the climate does. Drawing plain Land over it hands the
+ground back to the climate.
+
+**The longer you stay, the more the ground moves.** Holding still at the default
+strength adds about 500 m a second, and rubbing one spot does the same. Strength
+sets the speed, and for a river how much water it carries.
+
+A drawn river cuts its bed so that it always runs downhill, so it cannot loop or
+climb. Start on land and it flows the way you drag. Start at sea and it is followed
+inland, up to its source. Lakes and rivers need land to lie in.
+
+`[` and `]` change the brush size. Ctrl or Cmd with `Z` undoes the last 100 changes.
+In the World panel, **Blank ocean** starts over with open sea and **New land** with
+random continents.
+
+## Why far places can change colour
+
+With **Living climate** on, wind carries water around the whole planet. A mountain
+range catches rain that used to fall somewhere else, so an edit can change biomes a
+long way off. That is the point of the simulation, but it is not what you want while
+drawing a map.
+
+So the page opens with it off. Rain then depends on latitude, with fixed drier and
+wetter patches. An edit changes the land it touches, and rivers and lakes nearby can
+find a new way around it. In a test on three planets, a new mountain range changed no
+biome at all more than 3,000 km away.
 
 ## Ask it why
 
@@ -50,16 +87,16 @@ units and also gives the value at the pointer or the pin in words.
 ## Share it
 
 **Share** copies a link that holds the whole recipe: a format version, the seed, the
-settings and the brush strokes. There is no server, so nothing is uploaded. Strokes
-at the default brush size take about 50 characters each.
+settings and the brush strokes. There is no server, so nothing is uploaded. Links from
+the first release still open, and make the same ground.
 
-- Links stop at 8 KB, which is about 170 of those strokes. A larger world is offered
+- Links stop at 8 KB, enough for 100 to 200 ordinary strokes. A larger world is offered
   as a `.planet` file instead, with every edit in it.
 - Links and files are treated as untrusted. Sizes, ranges, a checksum and the total
   brush work are checked before anything is built, and a bad one gets a plain
   message and a fresh planet.
 - A world made in Chromium reopens with matching biomes in Chromium, Firefox and
-  WebKit, the engine in Safari: 100.00% of cells on three worlds.
+  WebKit, the engine in Safari: 100.00% of cells on four worlds.
 - Phones simulate a coarser grid, so a world shared from a laptop has the same land
   on a phone, but details of its climate can differ.
 
@@ -84,17 +121,18 @@ flowchart LR
   biomes --> picture
 ```
 
-1. **Elevation** from seeded noise plus strokes.
-2. **Ocean**: low cells joined to a large body of water.
+1. **Elevation**: open sea, or continents from seeded noise, plus strokes.
+2. **Ocean**: low cells joined to a large body of water, or drawn as water.
 3. **Temperature** from latitude, height, warmth and distance to the sea.
 4. **Wind** from latitude bands, steered around high ground. Spin sets its
    east-west direction.
 5. **Moisture**: water evaporates, moves between cells with the wind, and rains
    out where air is full or rising. Rain shadows come from this step alone; there
-   is no rule for them.
+   is no rule for them. With **Living climate** off, this step is replaced by a fixed
+   map of rain by latitude, and step 4 has no effect.
 6. **Rivers and lakes**: hollows fill, water runs downhill, and basins that
    evaporate more than they receive shrink into closed lakes.
-7. **Biomes** from temperature and rainfall.
+7. **Biomes** from temperature and rainfall, except where you painted one.
 
 ## Does it work on Earth?
 
@@ -145,16 +183,16 @@ To see it, open **Look inside** and press **Load the real Earth**. You can sculp
 
 ## What the picture shows
 
-Nothing is placed for looks. Everything on the planet is read from the simulation,
-in [src/render](src/render). The page opens in the natural view, with trees, peaks
-and clouds. The six maps, biomes included, show bare hexagons.
+Nothing is placed for looks. Everything on the planet is read from the simulation
+and your drawing, in [src/render](src/render). The page opens on the biomes map. All six maps show bare
+hexagons, and the **Natural** view adds trees, peaks and clouds.
 
 | On screen | Where it comes from |
 |---|---|
 | Ground colour | the biome, or the chosen map |
 | Trees, cacti and bushes | the biome of the cell they stand on |
 | Snowy peaks | ground above 2,400 m |
-| Rivers and lakes | the cells where the simulation has them |
+| Rivers and lakes | the cells where the simulation has them; rivers get wider with the water they carry, and their ripples move downstream |
 | Clouds | places with more than 1,300 mm of rain a year, more of them where it is wetter; they drift with the wind |
 
 One tree stands for a whole forest, and heights are exaggerated. Which cells of a
@@ -164,7 +202,8 @@ forest get a tree is a fixed random choice, so the same world always looks the s
 
 The ground under the brush changes at once, on the page's main thread. The climate
 runs in a worker: a quick pass with coarser air while you drag, then the full pass
-when you let go. Newer work replaces older work, and a late result is dropped, so
+when you let go. The quick pass starts from the last full result and adds only what
+your edit changed, or the whole planet would shift colour at every drag. Newer work replaces older work, and a late result is dropped, so
 the climate on screen never belongs to an earlier world.
 
 When frames run slow, the page draws fewer pixels, trees and clouds, and brings
@@ -197,11 +236,11 @@ The targets were set before the code was written. Every measurement is in
 | Warmth | ice never grows as the planet warms | 0 of 80 steps |
 | Same input, same planet | identical results on one machine and browser | identical |
 | Shared worlds | at least 99% matching biomes in Chromium, Firefox and WebKit | 100% |
-| Speed, laptop | brush under 100 ms, climate under 2 s | worst of three runs: brush 89 ms, climate 972 ms |
+| Speed, laptop | brush under 100 ms, climate under 2 s | worst in one run: brush 69 ms, climate 815 ms |
 | Smoothness, laptop | about 60 frames a second at full detail | 60, also while sculpting |
 | Speed and smoothness, phone | climate under 5 s, at least 30 frames a second | **not measured yet** |
 | Robustness | 1,000 random edits without a crash or bad value | 0 faults |
-| First load | under 2 MB compressed | 173 KB |
+| First load | under 2 MB compressed | 180 KB |
 | Earth check | 9 of 12 known regions | 10 of 12 |
 
 | Command | What it checks | Time on an Apple M4 |

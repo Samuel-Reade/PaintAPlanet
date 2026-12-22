@@ -17,7 +17,7 @@ function arc(lat0: number, lat1: number, lon0: number, lon1: number): number[] {
 
 export const EDITED_WORLD: World = {
   seed: 20260,
-  settings: { seaLevelM: 120, warmthC: 1.5, spin: -1 },
+  settings: { seaLevelM: 120, warmthC: 1.5, spin: -1, living: true },
   strokes: [
     { tool: 'raise', radius: 21, strength: 6, points: arc(38, 24, -20, 20) },
     { tool: 'lower', radius: 14, strength: 8, points: arc(-12, 12, 10, 30) },

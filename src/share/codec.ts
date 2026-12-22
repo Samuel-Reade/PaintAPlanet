@@ -1,23 +1,29 @@
-import { BRUSH, PLANET_RADIUS_KM } from '../sim/constants.ts';
+import { BIOME, type Biome } from '../sim/biomes.ts';
+import { BRUSH, PLANET_RADIUS_KM, RIVER } from '../sim/constants.ts';
+import { courseSteps } from '../sim/course.ts';
 import { decodeDirection, DIRECTION_STEPS } from '../sim/direction.ts';
-import { SETTING_LIMITS, type Stroke, type Tool, type World } from '../sim/world.ts';
+import { draws, OCEAN_SEED, SETTING_LIMITS, type Stroke, type Tool, type World } from '../sim/world.ts';
 import { BitReader, BitWriter, fold, unfold } from './bits.ts';
 
 /**
  * Worlds as bytes, for links and files.
  *
- * Version 1, in order: version (8 bits), seed, sea level in metres, warmth in
- * tenths of a degree, spin (1 bit), number of strokes, the strokes, padding to
- * a whole byte, and a 16-bit checksum. A stroke is its tool (2 bits), radius
- * (6), strength (4), the usual width of its steps (3), its number of points,
- * the first point (12 + 12) and then the steps between points. Numbers without
- * a width use the Exp-Golomb code in bits.ts.
+ * Version 2, in order: version (8 bits), seed, sea level in metres, warmth in
+ * tenths of a degree, spin (1 bit), living climate (1 bit), number of strokes,
+ * the strokes, padding to a whole byte, and a 16-bit checksum. A stroke is its
+ * tool (3 bits), for the biome tool its biome (4), for tools that need the shore
+ * the sea level in metres, radius (6), strength (4), the usual width of its steps
+ * (3), its number of points, the first point (12 + 12) and then the steps between
+ * points. Numbers without a width use the Exp-Golomb code in bits.ts.
+ *
+ * Version 1 had no living bit, because every climate was alive, and only the
+ * first three tools, in 2 bits.
  *
  * A change to anything above needs a new version number, and code that still
  * reads the old one. So does a change to the terrain noise or the brush, since
  * a world is stored as the recipe for its ground, not the ground itself.
  */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 /**
  * Brush work a stored world may ask for: dabs times radius squared, which is
@@ -25,11 +31,21 @@ export const FORMAT_VERSION = 1;
  * a continent is about 50 thousand, and a link holds some hundred of those.
  */
 export const MAX_WORK = { link: 5e7, file: 5e8 } as const;
-export const MAX_SEED = 2 ** 30;
+export const MAX_SEED = OCEAN_SEED;
 
-const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth'];
+const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth', 'land', 'water', 'river', 'biome'];
 const SEED_ORDER = 19, SEA_ORDER = 6, WARMTH_ORDER = 4, STROKES_ORDER = 4, POINTS_ORDER = 5;
+/** Most strokes are drawn with the sea at zero, which then takes one bit. */
+const SHORE_ORDER = 0;
+/** The smallest brush of version 1. */
+const OLD_MIN_RADIUS = 10;
+/** The biome tool paints any of these. Ocean belongs to the water tool. */
+const PAINTS: ReadonlySet<number> = new Set(Object.values(BIOME).filter((biome) => biome !== BIOME.ocean));
 const CHECKSUM_BYTES = 2;
+/** Distance between the cells of the full grid, km. Building that grid here would be slow on a phone. */
+const FINEST_SPACING_KM = 120;
+/** Finding one cell along a river, in the units of MAX_WORK. */
+const RIVER_STEP_WORK = 20;
 
 /** Why some data is not a world, in words a visitor can read. */
 export class WorldFormatError extends Error {}
@@ -41,6 +57,7 @@ export function encodeWorld({ seed, settings, strokes }: World): Uint8Array {
   out.writeNumber(fold(Math.round(settings.seaLevelM)), SEA_ORDER);
   out.writeNumber(fold(Math.round(settings.warmthC * 10)), WARMTH_ORDER);
   out.write(settings.spin === 1 ? 1 : 0, 1);
+  out.write(settings.living ? 1 : 0, 1);
   out.writeNumber(strokes.length, STROKES_ORDER);
   for (const stroke of strokes) writeStroke(out, stroke);
   const body = out.finish();
@@ -55,7 +72,7 @@ export function decodeWorld(bytes: Uint8Array, maxWork: number): World {
   // Every version ends in this checksum, which tells a newer world from a garbled one.
   if (bytes.length <= CHECKSUM_BYTES || checksum(body) !== sum) throw damaged();
   if (bytes[0]! > FORMAT_VERSION) throw new WorldFormatError('That world was made with a newer version of Pocket Planet.');
-  if (bytes[0] !== FORMAT_VERSION) throw damaged();
+  if (bytes[0]! < 1) throw damaged();
   try {
     return readBody(new BitReader(body), maxWork);
   } catch (error) {
@@ -65,19 +82,20 @@ export function decodeWorld(bytes: Uint8Array, maxWork: number): World {
 }
 
 function readBody(input: BitReader, maxWork: number): World {
-  input.read(8); // The version, already checked.
+  const version = input.read(8); // Already checked.
   const seed = inRange(input.readNumber(SEED_ORDER), 0, MAX_SEED);
   const { seaLevelM, warmthC } = SETTING_LIMITS;
   const settings = {
     seaLevelM: inRange(unfold(input.readNumber(SEA_ORDER)), seaLevelM.min, seaLevelM.max),
     warmthC: inRange(unfold(input.readNumber(WARMTH_ORDER)) / 10, warmthC.min, warmthC.max),
     spin: input.read(1) === 1 ? 1 : -1,
+    living: version === 1 || input.read(1) === 1,
   } as const;
   const count = input.readNumber(STROKES_ORDER);
   const strokes: Stroke[] = [];
   let work = 0;
   for (let n = 0; n < count; n++) {
-    const stroke = readStroke(input);
+    const stroke = readStroke(input, version);
     work += brushWork(stroke);
     if (work > maxWork) throw new WorldFormatError('That world holds too much brush work to open.');
     strokes.push(stroke);
@@ -86,11 +104,13 @@ function readBody(input: BitReader, maxWork: number): World {
   return { seed, settings, strokes };
 }
 
-function writeStroke(out: BitWriter, { tool, radius, strength, points }: Stroke): void {
+function writeStroke(out: BitWriter, { tool, biome, seaLevelM, radius, strength, points }: Stroke): void {
   const steps: number[] = [];
   for (let p = 2; p < points.length; p++) steps.push(fold(points[p]! - points[p - 2]!));
   const order = cheapestOrder(steps);
-  out.write(TOOLS.indexOf(tool), 2);
+  out.write(TOOLS.indexOf(tool), 3);
+  if (tool === 'biome') out.write(biome!, 4);
+  if (needsShore(tool)) out.writeNumber(fold(Math.round(seaLevelM ?? 0)), SHORE_ORDER);
   out.write(radius, 6);
   out.write(strength, 4);
   out.write(order, 3);
@@ -100,10 +120,19 @@ function writeStroke(out: BitWriter, { tool, radius, strength, points }: Stroke)
   for (const step of steps) out.writeNumber(step, order);
 }
 
-function readStroke(input: BitReader): Stroke {
-  const tool = TOOLS[input.read(2)];
+function needsShore(tool: Tool): boolean {
+  return draws(tool) || tool === 'river';
+}
+
+function readStroke(input: BitReader, version: number): Stroke {
+  const code = input.read(version === 1 ? 2 : 3);
+  const tool = version === 1 && code > 2 ? undefined : TOOLS[code];
   if (!tool) throw damaged();
-  const radius = inRange(input.read(6), BRUSH.minRadius, BRUSH.maxRadius);
+  const biome = tool === 'biome' ? input.read(4) as Biome : undefined;
+  if (biome !== undefined && !PAINTS.has(biome)) throw damaged();
+  const { min, max } = SETTING_LIMITS.seaLevelM;
+  const seaLevelM = needsShore(tool) ? inRange(unfold(input.readNumber(SHORE_ORDER)), min, max) : undefined;
+  const radius = inRange(input.read(6), version === 1 ? OLD_MIN_RADIUS : BRUSH.minRadius, BRUSH.maxRadius);
   const strength = inRange(input.read(4), 1, BRUSH.maxStrength);
   const order = input.read(3);
   const more = input.readNumber(POINTS_ORDER);
@@ -113,21 +142,32 @@ function readStroke(input: BitReader): Stroke {
   for (let p = 2; p < 2 * more + 2; p++) {
     points.push(inRange(points[p - 2]! + unfold(input.readNumber(order)), 0, DIRECTION_STEPS));
   }
-  return { tool, radius, strength, points };
+  return {
+    tool, ...(biome !== undefined && { biome }), ...(seaLevelM !== undefined && { seaLevelM }), radius, strength, points,
+  };
 }
 
 /** What replaying a stroke costs, in the units of MAX_WORK. */
-export function brushWork({ radius, points }: Stroke): number {
+export function brushWork({ tool, radius, points }: Stroke): number {
   const spacing = (radius * BRUSH.radiusStepKm * BRUSH.spacing) / PLANET_RADIUS_KM;
-  let dabs = points.length / 2;
+  let dabs = points.length / 2, angle = 0;
   let from = decodeDirection(points[0]!, points[1]!);
   for (let p = 2; p < points.length; p += 2) {
     const to = decodeDirection(points[p]!, points[p + 1]!);
     const chord = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    dabs += (2 * Math.asin(Math.min(1, chord / 2))) / spacing;
+    const step = 2 * Math.asin(Math.min(1, chord / 2));
+    angle += step;
+    dabs += step / spacing;
     from = to;
   }
-  return dabs * radius ** 2;
+  if (tool === 'river') {
+    // Each new cell cuts the bed again from its source, up to its longest length.
+    const steps = points.length / 2 + courseSteps(FINEST_SPACING_KM, angle);
+    return steps * RIVER_STEP_WORK + 3 * Math.min(steps, RIVER.maxCells) ** 2;
+  }
+  // Drawing also works on the shallows around the brush.
+  const reach = draws(tool) ? radius + BRUSH.shelfKm / BRUSH.radiusStepKm : radius;
+  return dabs * reach ** 2;
 }
 
 function cheapestOrder(steps: readonly number[]): number {

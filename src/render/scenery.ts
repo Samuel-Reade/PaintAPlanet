@@ -46,11 +46,11 @@ export function propAt(grid: Grid, climate: Climate, cell: number): { prop: Prop
   if (lake[cell] !== LAKE.none) return undefined;
   const height = climate.heightM[cell]!;
   if (height > PEAK_ABOVE_M) {
-    if (noise(cell, 1) > 0.5) return undefined;
+    if (cellNoise(cell, 1) > 0.5) return undefined;
     return { prop: 'peak', size: 0.05 + 0.04 * Math.min(1, (height - PEAK_ABOVE_M) / 2600) };
   }
   const plant = PLANTS[climate.biome[cell]!];
-  if (!plant || river[cell] || noise(cell, 1) > plant.share) return undefined;
+  if (!plant || river[cell] || cellNoise(cell, 1) > plant.share) return undefined;
   // A tree over the water's edge looks like a mistake.
   for (let k = 0; k < ringSize(grid.neighbors, cell); k++) {
     if (climate.ocean[grid.neighbors[RING * cell + k]!]) return undefined;
@@ -73,8 +73,8 @@ export function cloudsOver(climate: Climate, most: number): Cloud[] {
   const clouds: (Cloud & { readonly claim: number })[] = [];
   for (let i = 0; i < CLOUD_CELLS; i++) {
     const wetness = Math.min(1, (climate.moisture.rainfallMm[i]! - some) / (plenty - some));
-    const claim = CLOUD_SHARE * wetness - noise(i, 7);
-    if (claim > 0) clouds.push({ cell: i, size: 0.045 + 0.04 * wetness * noise(i, 8) + 0.01, phase: noise(i, 9), claim });
+    const claim = CLOUD_SHARE * wetness - cellNoise(i, 7);
+    if (claim > 0) clouds.push({ cell: i, size: 0.045 + 0.04 * wetness * cellNoise(i, 8) + 0.01, phase: cellNoise(i, 9), claim });
   }
   return clouds.sort((a, b) => b.claim - a.claim).slice(0, most);
 }
@@ -134,12 +134,12 @@ export class Scenery {
       }
       let entry = this.standing.get(i);
       if (entry?.prop !== choice.prop) {
-        entry = { prop: choice.prop, born: this.still ? -10 : now + 0.25 * noise(i, 5) };
+        entry = { prop: choice.prop, born: this.still ? -10 : now + 0.25 * cellNoise(i, 5) };
         this.standing.set(i, entry);
       }
-      const size = choice.size * (0.8 + 0.45 * noise(i, 2));
+      const size = choice.size * (0.8 + 0.45 * cellNoise(i, 2));
       // A slight turn only: a cactus seen from the side hides its arms.
-      this.crowds[choice.prop].add(this.grid.centers, i, size, noise(i, 3) - 0.5, entry.born);
+      this.crowds[choice.prop].add(this.grid.centers, i, size, cellNoise(i, 3) - 0.5, entry.born);
     }
     for (const crowd of Object.values(this.crowds)) crowd.commit();
     this.hangClouds(climate);
@@ -270,7 +270,7 @@ function plant(
 }
 
 /** A steady number from 0 to 1 for a cell, so the same places always match. */
-function noise(cell: number, salt: number): number {
+export function cellNoise(cell: number, salt: number): number {
   let h = Math.imul(cell + 1, 0x9e3779b1) ^ Math.imul(salt + 11, 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 15), 0xc2b2ae35);
   return ((h ^ (h >>> 13)) >>> 0) / 4294967296;

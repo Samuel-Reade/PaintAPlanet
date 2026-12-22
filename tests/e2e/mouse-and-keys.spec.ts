@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { record } from '../support/record.ts';
-import { openPlanet, readState, settled } from './planet.ts';
+import { choose, CONTINENT, openPlanet, readState, settled } from './planet.ts';
 
 /** Over the main continent, and over the dark background. */
 const LAND = { x: 600, y: 230 };
@@ -16,7 +16,6 @@ async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: 
 test('dragging land sculpts it and leaves the view alone', async ({ page }) => {
   const errors = await openPlanet(page);
   const before = await readState(page);
-  await expect(page.locator('#hint')).toHaveText('Drag to raise a mountain.');
   await drag(page, LAND, 10, 120);
   const after = await readState(page);
   expect(after.strokes).toBe(1);
@@ -39,7 +38,7 @@ test('dragging the background or right-dragging turns the planet without touchin
 });
 
 test('the planet turns slowly until someone touches it', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(CONTINENT);
   await settled(page);
   const start = await readState(page);
   await page.waitForTimeout(500);
@@ -55,7 +54,7 @@ test('the planet turns slowly until someone touches it', async ({ page }) => {
 
 test('visitors who ask for less motion get a still planet', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto(CONTINENT);
   await settled(page);
   const start = await readState(page);
   await page.waitForTimeout(500);
@@ -74,7 +73,7 @@ test('undo and redo work from buttons and shortcuts', async ({ page }) => {
   await openPlanet(page);
   const start = await readState(page);
   await drag(page, LAND, 10, 120);
-  await page.locator('#tools label[data-tool="lower"]').click();
+  await choose(page, 'lower');
   await drag(page, LAND, 80, 20);
   const end = await readState(page);
   await page.locator('#undo').click();
@@ -105,8 +104,10 @@ test('the keyboard can turn the planet and sculpt it', async ({ page }) => {
   const sculpted = await readState(page);
   expect(sculpted.strokes).toBe(1);
   expect(sculpted.points).toBeGreaterThan(2);
-  await page.keyboard.press('2');
-  await expect(page.locator('#tools input[value="lower"]')).toBeChecked();
+  for (const [key, tool] of [['1', 'land'], ['2', 'water'], ['3', 'river'], ['4', 'raise'], ['5', 'lower'], ['6', 'smooth']] as const) {
+    await page.keyboard.press(key);
+    await expect(page.locator(`#tools input[value="${tool}"]`)).toBeChecked();
+  }
 });
 
 test('sea level, warmth and spin change the climate, one undo step each', async ({ page }) => {
@@ -120,7 +121,7 @@ test('sea level, warmth and spin change the climate, one undo step each', async 
   await page.locator('#spin').click();
   await settled(page);
   const settings = await page.evaluate(() => window.planet.session.settings);
-  expect(settings).toEqual({ seaLevelM: 600, warmthC: 6, spin: -1 });
+  expect(settings).toEqual({ seaLevelM: 600, warmthC: 6, spin: -1, living: true });
   for (let n = 0; n < 3; n++) await page.locator('#undo').click();
   await expect(page.locator('#undo')).toBeDisabled();
   await settled(page);
@@ -129,6 +130,7 @@ test('sea level, warmth and spin change the climate, one undo step each', async 
 
 test('one drag across the wind makes a desert behind the mountains', async ({ page }) => {
   await openPlanet(page);
+  await choose(page, 'raise');
   // The land straight behind the ridge: between its two ends, 150 to 1,000 km downwind.
   await page.evaluate(() => {
     const { grid, globe, climate } = window.planet;
@@ -159,7 +161,7 @@ test('one drag across the wind makes a desert behind the mountains', async ({ pa
   const after = await measure();
   record('extra-first-drag', {
     test: 1.5,
-    title: 'The first drag on the opening world (beyond spec)',
+    title: 'One drag across the wind, with the living climate (beyond spec)',
     target: 'rain behind the ridge at least halves and desert there grows by 30 points',
     measured: `rain ${before.rainMm.toFixed(0)} to ${after.rainMm.toFixed(0)} mm a year, `
       + `desert ${(100 * before.desert).toFixed(0)}% to ${(100 * after.desert).toFixed(0)}% of ${before.cells} cells`,

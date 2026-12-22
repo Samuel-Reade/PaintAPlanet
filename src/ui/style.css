@@ -100,33 +100,56 @@ input[type="range"]:active::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0
 input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 7px var(--halo); }
 
 /* The brush takes the colour of the ring it draws on the planet: CURSOR_COLOR in planet.ts. */
-#brush { --tool: #f6c667; --mark: #c4611c; --slot: 0; }
-#brush:has([value="lower"]:checked) { --tool: #86cbe4; --mark: #237da6; --slot: 1; }
-#brush:has([value="smooth"]:checked) { --tool: #f4efe4; --mark: #6b6356; --slot: 2; }
+#brush { --tool: #b4d877; --mark: #55802b; --slot: 0; }
+#brush:has([value="water"]:checked) { --tool: #6cb6ea; --mark: #2571a8; --slot: 1; }
+#brush:has([value="river"]:checked) { --tool: #5fd0ee; --mark: #1d7f9c; --slot: 2; }
+#brush:has([value="raise"]:checked) { --tool: #f6c667; --mark: #c4611c; --slot: 3; }
+#brush:has([value="lower"]:checked) { --tool: #e3a98c; --mark: #a4502c; --slot: 4; }
+#brush:has([value="smooth"]:checked) { --tool: #f4efe4; --mark: #6b6356; --slot: 5; }
+#brush:has([value="biome"]:checked) { --mark: var(--ink-soft); }
 #brush {
-  bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 22px;
-  padding: 9px; border-radius: 20px;
+  bottom: 18px; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: 330px 84px 84px auto; align-items: center;
+  gap: 7px 14px; padding: 8px; border-radius: 20px;
 }
-#tools { position: relative; display: grid; grid-template-columns: repeat(3, 76px); }
+#tools { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 #tools::before {
-  content: ""; box-sizing: border-box; position: absolute; inset: 0 auto 0 0; width: calc(100% / 3); border: 2px solid var(--outline); border-radius: 12px; background: var(--tool);
-  transform: translateX(calc(var(--slot) * 100%)); transition: transform 220ms var(--ease-out), background-color 220ms;
+  content: ""; box-sizing: border-box; position: absolute; inset: 0 auto 0 0; width: calc(100% / 6); border: 2px solid var(--outline); border-radius: 12px; background: var(--tool);
+  transform: translateX(calc(var(--slot) * 100%)); transition: transform 220ms var(--ease-out), background-color 220ms, opacity 140ms;
 }
+/* A biome is chosen from the row below, so the plate steps aside. */
+#brush:has([value="biome"]:checked) #tools::before { opacity: 0; }
 #tools label {
-  position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; height: 60px;
+  position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; height: 54px;
   border-radius: 12px; color: var(--ink-soft); font-size: 13px; font-weight: 500; cursor: pointer; transition: color 140ms;
 }
 /* The chosen tool sits on a filled plate in bold, so colour is not the only sign. */
 #tools label:has(:checked) { color: var(--night); font-weight: 700; }
-#tools input, #layer input { position: absolute; opacity: 0; pointer-events: none; }
+#tools input, #layer input, #biomes input { position: absolute; opacity: 0; pointer-events: none; }
 #tools svg { width: 28px; height: 21px; fill: currentColor; }
-#tools label:has(:focus-visible), #layer label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-#brush .slider { width: 116px; }
-#history { display: flex; gap: 4px; }
-#history button { min-width: 44px; border: 0; background: none; }
+#tools label:has(:focus-visible), #layer label:has(:focus-visible), #biomes label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+#brush .slider:has(:disabled) { opacity: 0.45; }
+#brush .slider :disabled { cursor: default; }
+#history { display: flex; }
+#history button { min-width: 44px; padding: 0; border: 0; background: none; }
+
+/* One chip per biome, with the same six-sided swatch as in the key. */
+#biomes {
+  grid-column: 1 / -1; position: relative; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px;
+  padding-top: 7px; border-top: 1px solid var(--edge);
+}
+#biomes label {
+  position: relative; display: grid; justify-items: center; align-content: start; gap: 3px; min-height: 52px; padding: 5px 1px 3px; border: 2px solid transparent;
+  border-radius: 11px; color: var(--ink-soft); font-size: 11px; font-weight: 500; line-height: 1.1; text-align: center; cursor: pointer; transition: color 140ms;
+}
+#biomes label::before, #biomes label::after {
+  content: ""; width: 17px; height: 19px; grid-area: 1 / 1; background: var(--outline); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+#biomes label::after { background: var(--swatch); transform: scale(0.84); }
+#biomes span { grid-area: 2 / 1; }
+#biomes label:has(:checked) { border-color: var(--outline); background: var(--fill-hover); color: var(--night); font-weight: 700; }
 #history span { display: none; }
 
-#world { top: 16px; right: 16px; width: 268px; max-height: calc(100% - 150px); overflow: auto; border-radius: 18px; scrollbar-width: thin; }
+#world { top: 16px; right: 16px; width: 268px; max-height: calc(100% - 204px); overflow: auto; border-radius: 18px; scrollbar-width: thin; }
 #world:not([open]) { width: auto; }
 #world summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
@@ -142,8 +165,8 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 /* Fades in when opened. Closing is instant. */
 #world::details-content { opacity: 0; }
 #world[open]::details-content { opacity: 1; transition: opacity 180ms var(--ease-out); }
-.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 16px 16px; }
-.group + .group { padding-top: 14px; border-top: 1px solid var(--edge); }
+.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 0 16px 13px; }
+.group + .group { padding-top: 11px; border-top: 1px solid var(--edge); }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .pair button { padding: 0 4px; font-size: 13px; font-weight: 500; }
 
@@ -164,6 +187,11 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   --track: linear-gradient(to right, var(--groove) min(50%, var(--x)), var(--low) 0 50%, var(--high) 0 max(50%, var(--x)), var(--groove) 0);
   background: linear-gradient(var(--ink-soft) 0 0) center / 2px 10px no-repeat;
 }
+#weather { display: grid; gap: 4px; }
+#weather p { color: var(--ink-soft); font-size: 12px; }
+#weather button { margin-top: 6px; font-size: 13px; font-weight: 500; }
+/* Without wind there is no spin to reverse and no arrow to draw. */
+:root[data-weather="steady"] :is(#spin, .switch:has(#wind)), :root[data-weather="living"] #lab-note { display: none; }
 #spin .icon { transition: transform 220ms var(--ease-out); }
 #spin[data-toward="west"] .icon { transform: scaleX(-1); }
 
@@ -173,19 +201,24 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   position: relative; display: grid; place-items: center; min-height: 32px; border-radius: 10px; color: var(--ink-soft);
   font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 140ms, color 140ms;
 }
-/* The natural view stands apart from the six maps under it. */
-#layer label:first-child { grid-column: 1 / -1; }
+/* The natural view stands apart from the six maps above it, and only it has clouds to switch. */
+#layer label:last-child { grid-column: 1 / -1; }
+#world:not(:has([value="natural"]:checked)) .switch:has(#clouds) { display: none; }
 #layer label:has(:checked) { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 
 #legend { list-style: none; margin: 0; padding: 0; font-size: 12px; }
-#legend:not(.scale) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(6, auto); justify-content: space-between; }
-#legend:not(.scale) li { position: relative; padding: 1.5px 0 1.5px 19px; white-space: nowrap; }
+#legend:not(.scale) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(6, auto); justify-content: space-between; margin: 0 -6px; }
+#legend button {
+  position: relative; justify-content: start; width: 100%; min-height: 24px; padding: 0 7px 0 24px; border: 0; border-radius: 7px; background: none; font-size: 12px; font-weight: 400;
+}
+/* The biome the brush draws. */
+#legend [aria-pressed="true"] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 /* Swatches are cut like the planet's cells, with an ink rim. */
-#legend:not(.scale) li::before, #legend:not(.scale) li::after {
-  content: ""; position: absolute; left: 0; top: calc(50% - 7px); width: 12px; height: 14px; background: var(--outline);
+#legend button::before, #legend button::after {
+  content: ""; position: absolute; left: 6px; top: calc(50% - 7px); width: 12px; height: 14px; background: var(--outline);
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
-#legend:not(.scale) li::after { background: var(--swatch); transform: scale(0.84); }
+#legend button::after { background: var(--swatch); transform: scale(0.84); }
 #legend.scale { --inset: 19px; position: relative; display: flex; justify-content: space-between; padding: 14px var(--inset) 18px; font-variant-numeric: tabular-nums; }
 #legend.scale::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px; border-radius: 4px; background: var(--scale); }
 #legend.scale::after { content: attr(data-unit); position: absolute; inset: auto 0 0; text-align: center; color: var(--ink-soft); }
@@ -208,7 +241,7 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 
 /* The lab: every step of the simulation, with its map. */
 #lab {
-  top: 16px; left: 16px; width: 290px; max-height: calc(100% - 150px); overflow: auto; scrollbar-width: thin;
+  top: 16px; left: 16px; width: 290px; max-height: calc(100% - 204px); overflow: auto; scrollbar-width: thin;
   display: grid; gap: 12px; padding: 10px 16px 16px; border-radius: 18px; font-size: 13px;
 }
 #lab header { display: flex; align-items: center; justify-content: space-between; margin-right: -8px; }
@@ -251,7 +284,9 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled), #history button:hover:not(:disabled) { background: var(--fill-hover); }
-  #tools label:hover:not(:has(:checked)), #layer label:hover:not(:has(:checked)) { color: var(--ink); }
+  #tools label:hover:not(:has(:checked)), #layer label:hover:not(:has(:checked)), #biomes label:hover:not(:has(:checked)) { color: var(--ink); }
+  #legend button:hover:not([aria-pressed="true"]) { background: var(--fill); }
+  #legend [aria-pressed="true"]:hover { background: var(--ink); }
   input[type="range"]:hover:not(:active)::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
   input[type="range"]:hover:not(:active)::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
 }
@@ -262,10 +297,22 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   input[type="range"] { --thumb: 22px; height: 32px; }
   #layer label { min-height: 40px; }
   .switch { min-height: 32px; }
+  #legend button { min-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   button, #tools::before, #spin .icon, #world summary::after, #steps summary::after, .switch input::before { transition-property: background-color, color; }
   button:active:not(:disabled) { transform: none; }
+}
+
+/* A phone on its side: one line per row, so that the planet keeps some room. */
+@media (max-height: 500px) and (min-width: 721px) {
+  #brush { bottom: 8px; padding: 5px 7px; row-gap: 3px; }
+  #tools label { height: 44px; gap: 0; font-size: 12px; }
+  #tools svg { width: 24px; height: 18px; }
+  #biomes { padding-top: 3px; }
+  #biomes label { min-height: 44px; padding: 2px 1px; gap: 1px; font-size: 10.5px; line-height: 1; }
+  #biomes label::before, #biomes label::after { width: 14px; height: 16px; }
+  #world { max-height: calc(100% - 146px); }
 }
 
 /* Wide enough for the side panels to reach down beside the tray. */
@@ -289,14 +336,14 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   #hint { top: calc(18px + env(safe-area-inset-top)); max-width: calc(100% - 124px); font-size: 17px; line-height: 1.25; }
   #brush {
     z-index: 1; bottom: 0; left: 0; right: 0; transform: none; border-width: 3px 0 0; box-shadow: none; border-radius: 22px 22px 0 0;
-    padding: 12px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); grid-template-columns: 1fr 1fr auto; gap: 6px 14px;
   }
-  #tools { grid-column: 1 / -1; grid-template-columns: repeat(3, 1fr); }
-  #brush .slider { width: auto; }
-  #history { grid-column: 1 / -1; }
-  #history button { flex: 1; }
-  #history button:not(:disabled) { background: var(--fill); }
-  #history span { display: inline; }
+  #tools { grid-column: 1 / -1; }
+  /* The biomes slide sideways under the tools, reaching both edges of the screen. */
+  #biomes {
+    grid-row: 2; display: flex; margin: 0 -10px; padding: 6px 10px 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding: 0 40px;
+  }
+  #biomes label { flex: none; width: 62px; }
   #world { z-index: 2; top: calc(8px + env(safe-area-inset-top)); right: 8px; max-height: max(60%, 100% - 216px); }
   /* The lab rises over the tray, and the card docks above whichever is up. */
   #lab {

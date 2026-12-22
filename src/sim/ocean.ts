@@ -1,11 +1,13 @@
 import { OCEAN } from './constants.ts';
+import { isSeaPaint } from './drawing.ts';
 import { RING, type Grid } from './grid.ts';
 
 /**
  * Step 2: which cells are open sea (1) and which are land (0).
  * Low ground cut off from the sea stays land here; hydrology may flood it.
+ * Water drawn by hand is always sea, however small.
  */
-export function findOcean(grid: Grid, heightM: Float32Array): Uint8Array {
+export function findOcean(grid: Grid, heightM: Float32Array, paint?: Uint8Array): Uint8Array {
   const { cellCount, neighbors, areaKm2, totalAreaKm2 } = grid;
   const body = new Int32Array(cellCount).fill(-1);
   const queue = new Int32Array(cellCount);
@@ -38,7 +40,7 @@ export function findOcean(grid: Grid, heightM: Float32Array): Uint8Array {
     const id = body[i]!;
     if (id < 0) continue;
     const area = bodyArea[id]!;
-    if (area === largest || area >= OCEAN.minSeaFraction * totalAreaKm2) ocean[i] = 1;
+    if (area === largest || area >= OCEAN.minSeaFraction * totalAreaKm2 || (paint && isSeaPaint(paint[i]!))) ocean[i] = 1;
   }
   return ocean;
 }

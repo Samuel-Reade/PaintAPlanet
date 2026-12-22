@@ -3,8 +3,9 @@ export interface GestureActions {
   /** Whether a position is over the planet. */
   isOnPlanet(x: number, y: number): boolean;
   strokeStart(x: number, y: number): void;
-  strokeMove(x: number, y: number): void;
-  /** The pointer is holding still mid-stroke. */
+  /** Returns false if the move was too small to do anything. */
+  strokeMove(x: number, y: number): boolean;
+  /** The brush has stayed in one spot for a while mid-stroke. */
   strokeLinger(): void;
   strokeEnd(): void;
   /** The stroke turned out to be an accident; undo it entirely. */
@@ -104,8 +105,8 @@ export class Gestures {
       const moved = Math.hypot(now.x - mode.at.x, now.y - mode.at.y);
       if (moved > mode.slop && event.timeStamp - mode.since >= mode.wait) this.startStroke(mode.at, now, event.timeStamp);
     } else if (mode.kind === 'stroke') {
-      mode.lastActive = event.timeStamp;
-      this.actions.strokeMove(now.x, now.y);
+      // Rubbing one spot counts as staying there, or it would do less than holding still.
+      if (this.actions.strokeMove(now.x, now.y)) mode.lastActive = event.timeStamp;
     } else if (mode.kind === 'turn') {
       const dx = now.x - before.x, dy = now.y - before.y;
       const elapsed = Math.max(1, event.timeStamp - mode.lastMove);

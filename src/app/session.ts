@@ -1,23 +1,26 @@
-import { applyStroke, StrokeApplier } from '../sim/brush.ts';
+import { applyStroke, StrokeApplier, type StrokeStyle } from '../sim/brush.ts';
 import { BRUSH, PLANET_RADIUS_KM } from '../sim/constants.ts';
 import { decodeDirection, encodeDirection } from '../sim/direction.ts';
+import { copyDrawing, emptyDrawing, type Drawing } from '../sim/drawing.ts';
 import type { Grid } from '../sim/grid.ts';
 import { seededElevation, seededRuggedness } from '../sim/terrain.ts';
-import { EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
+import { draws, EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
 
-/** The spec asks for 30. A step costs one elevation field, about 160 KB. */
+/** The spec asks for 30. A step costs one elevation field and one drawing, about 240 KB. */
 export const HISTORY_LIMIT = 100;
 
 /** One moment in history. Never modified, so undo is exact. */
 interface Moment extends World {
   readonly elevationM: Float32Array;
+  readonly drawing: Drawing;
   readonly ruggedness: Float32Array;
 }
 
 /** A gesture in progress, kept apart until it is finished or cancelled. */
 interface Sculpting {
-  readonly brush: Brush;
+  readonly brush: StrokeStyle;
   readonly elevationM: Float32Array;
+  readonly drawing: Drawing;
   /** Finished pieces. Leaving the planet's edge and returning starts another. */
   readonly pieces: Stroke[];
   applier: StrokeApplier;
@@ -54,6 +57,11 @@ export class Session {
     return this.sculpting?.elevationM ?? this.present.elevationM;
   }
 
+  /** What has been drawn by hand, including any stroke in progress. */
+  get drawing(): Drawing {
+    return this.sculpting?.drawing ?? this.present.drawing;
+  }
+
   get canUndo(): boolean {
     return this.past.length > 0;
   }
@@ -68,8 +76,12 @@ export class Session {
 
   beginStroke(brush: Brush): void {
     this.cancelStroke();
-    const elevationM = this.present.elevationM.slice();
-    this.sculpting = { brush, elevationM, pieces: [], points: [], applier: this.applierFor(brush, elevationM) };
+    const elevationM = this.present.elevationM.slice(), drawing = copyDrawing(this.present.drawing);
+    const needsShore = draws(brush.tool) || brush.tool === 'river';
+    const style = needsShore ? { ...brush, seaLevelM: this.settings.seaLevelM } : brush;
+    this.sculpting = {
+      brush: style, elevationM, drawing, pieces: [], points: [], applier: this.applierFor(style, elevationM, drawing),
+    };
   }
 
   /** Moves the brush to a unit vector. Returns whether the ground changed. */
@@ -92,7 +104,7 @@ export class Session {
   /** Keeps working on the same spot, as when the visitor holds still. */
   linger(): boolean {
     const { sculpting } = this;
-    if (!sculpting || sculpting.points.length === 0) return false;
+    if (!sculpting || sculpting.points.length === 0 || sculpting.brush.tool === 'river') return false;
     const u = sculpting.points.at(-2)!, v = sculpting.points.at(-1)!;
     sculpting.points.push(u, v);
     sculpting.applier.addPoint(u, v);
@@ -103,19 +115,21 @@ export class Session {
   liftBrush(): void {
     const { sculpting } = this;
     if (!sculpting || sculpting.points.length === 0) return;
-    sculpting.pieces.push({ ...sculpting.brush, points: sculpting.points });
+    // A piece without any effect, such as a lake drawn at sea, is not worth keeping.
+    if (sculpting.applier.hasWorked) sculpting.pieces.push({ ...sculpting.brush, points: sculpting.points });
     sculpting.points = [];
-    sculpting.applier = this.applierFor(sculpting.brush, sculpting.elevationM);
+    sculpting.applier = this.applierFor(sculpting.brush, sculpting.elevationM, sculpting.drawing);
   }
 
-  /** Finishes the gesture as a single undo step. */
-  endStroke(): void {
+  /** Finishes the gesture as a single undo step. Returns whether it did anything. */
+  endStroke(): boolean {
     this.liftBrush();
     const { sculpting } = this;
     this.sculpting = undefined;
-    if (!sculpting || sculpting.pieces.length === 0) return;
+    if (!sculpting || sculpting.pieces.length === 0) return false;
     const strokes = [...this.present.strokes, ...sculpting.pieces];
-    this.commit({ ...this.present, strokes, elevationM: sculpting.elevationM });
+    this.commit({ ...this.present, strokes, elevationM: sculpting.elevationM, drawing: sculpting.drawing });
+    return true;
   }
 
   /** Abandons the gesture and restores the ground. */
@@ -133,7 +147,8 @@ export class Session {
     const settings = this.settings;
     this.draftSettings = undefined;
     const now = this.present.settings;
-    const same = settings.seaLevelM === now.seaLevelM && settings.warmthC === now.warmthC && settings.spin === now.spin;
+    const same = settings.seaLevelM === now.seaLevelM && settings.warmthC === now.warmthC
+      && settings.spin === now.spin && settings.living === now.living;
     if (!same) this.commit({ ...this.present, settings });
   }
 
@@ -179,9 +194,9 @@ export class Session {
 
   private createMoment({ seed, settings, strokes }: World): Moment {
     const elevationM = seed === EARTH_SEED ? this.requireEarth().slice() : seededElevation(this.grid, seed);
-    const ruggedness = seededRuggedness(this.grid, seed);
-    for (const stroke of strokes) applyStroke(this.grid, elevationM, ruggedness, stroke);
-    return { seed, settings, strokes, elevationM, ruggedness };
+    const ruggedness = seededRuggedness(this.grid, seed), drawing = emptyDrawing(this.grid.cellCount);
+    for (const stroke of strokes) applyStroke(this.grid, elevationM, ruggedness, stroke, drawing);
+    return { seed, settings, strokes, elevationM, drawing, ruggedness };
   }
 
   private requireEarth(): Float32Array {
@@ -189,7 +204,7 @@ export class Session {
     return this.earthM;
   }
 
-  private applierFor(brush: Brush, elevationM: Float32Array): StrokeApplier {
-    return new StrokeApplier(this.grid, elevationM, this.present.ruggedness, brush);
+  private applierFor(brush: StrokeStyle, elevationM: Float32Array, drawing: Drawing): StrokeApplier {
+    return new StrokeApplier(this.grid, elevationM, this.present.ruggedness, brush, drawing);
   }
 }

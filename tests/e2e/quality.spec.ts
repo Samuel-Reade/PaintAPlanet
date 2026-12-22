@@ -194,13 +194,15 @@ test('no accessibility rule is broken in any state of the page', async ({ page }
 
 test('every control can be reached and seen with the keyboard alone', async ({ page }) => {
   await openPlanet(page);
+  // The view with the most controls: only it has clouds to switch.
+  await page.locator('#layer label', { hasText: 'Natural' }).click();
   await page.locator('#globe').focus();
   await page.keyboard.press('Enter');
   await page.locator('#share').press('Enter');
   await expect(page.locator('#share-link')).toBeVisible();
   await page.locator('#look').press('Enter');
   const seen = new Set<string>(), unmarked: string[] = [];
-  for (let n = 0; n < 60; n++) {
+  for (let n = 0; n < 80; n++) {
     await page.keyboard.press('Tab');
     const stop = await page.evaluate(() => {
       const at = document.activeElement as HTMLElement;
@@ -215,9 +217,11 @@ test('every control can be reached and seen with the keyboard alone', async ({ p
   }
   expect(unmarked).toEqual([]);
   expect([...seen].sort()).toEqual([
-    'globe', 'tool', 'size', 'strength', 'World', 'sea', 'warmth', 'spin', 'new-world', 'share', 'look', 'share-link', 'save-file', 'open-file',
+    'globe', 'tool', 'size', 'strength', 'World', 'sea', 'warmth', 'spin', 'living', 'blank-world', 'new-world', 'share', 'look', 'share-link', 'save-file', 'open-file',
     'layer', 'clouds', 'wind', 'sound', 'close-lab', '1. Elevation', '2. Ocean', '3. Temperature', '4. Wind', '5. Moisture and rain',
     '6. Rivers and lakes', '7. Biomes', '8. Growth', 'earth', 'close-place',
+    // The key to the biomes, where each one can be picked.
+    'Ocean', 'Sea ice', 'Lake', 'Ice', 'Tundra', 'Boreal forest', 'Temperate forest', 'Grassland', 'Desert', 'Savanna', 'Rainforest',
   ].sort());
 });
 

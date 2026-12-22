@@ -1,16 +1,25 @@
 import { applyStroke } from './brush.ts';
 import { BRUSH, TERRAIN } from './constants.ts';
+import { emptyDrawing, type Drawing } from './drawing.ts';
 import type { Grid } from './grid.ts';
 import { createNoise, fractal } from './noise.ts';
-import type { World } from './world.ts';
+import { OCEAN_SEED, type World } from './world.ts';
 
 /** Step 1: seeded terrain plus the visitor's strokes. Metres, before sea level. */
+export function buildLand(
+  grid: Grid, world: Pick<World, 'seed' | 'strokes'>,
+): { readonly elevationM: Float32Array; readonly drawing: Drawing } {
+  const elevationM = seededElevation(grid, world.seed), drawing = emptyDrawing(grid.cellCount);
+  if (world.strokes.length > 0) {
+    const ruggedness = seededRuggedness(grid, world.seed);
+    for (const stroke of world.strokes) applyStroke(grid, elevationM, ruggedness, stroke, drawing);
+  }
+  return { elevationM, drawing };
+}
+
+/** Only the heights from buildLand. */
 export function buildElevation(grid: Grid, world: Pick<World, 'seed' | 'strokes'>): Float32Array {
-  const elevation = seededElevation(grid, world.seed);
-  if (world.strokes.length === 0) return elevation;
-  const ruggedness = seededRuggedness(grid, world.seed);
-  for (const stroke of world.strokes) applyStroke(grid, elevation, ruggedness, stroke);
-  return elevation;
+  return buildLand(grid, world).elevationM;
 }
 
 /** How readily each cell rises under the brush; gives ridges peaks and passes. */
@@ -25,8 +34,20 @@ export function seededRuggedness(grid: Grid, seed: number): Float32Array {
   return out;
 }
 
+/** A sea floor with gentle swells and no land, m. */
+function emptySea(grid: Grid): Float32Array {
+  const noise = createNoise(OCEAN_SEED);
+  const f = TERRAIN.continentFrequency * 2;
+  return Float32Array.from({ length: grid.cellCount }, (_, i) => {
+    const x = grid.centers[3 * i]!, y = grid.centers[3 * i + 1]!, z = grid.centers[3 * i + 2]!;
+    const swell = Math.max(-1, Math.min(1, 2 * fractal(noise, x * f, y * f, z * f, 4)));
+    return -TERRAIN.emptySeaDepthM + TERRAIN.emptySeaReliefM * swell;
+  });
+}
+
 /** The untouched terrain of a seed, m. */
 export function seededElevation(grid: Grid, seed: number): Float32Array {
+  if (seed === OCEAN_SEED) return emptySea(grid);
   const continent = createNoise(seed);
   const warp = createNoise(seed ^ 0x5bd1e995);
   const mountain = createNoise(seed ^ 0x1b873593);

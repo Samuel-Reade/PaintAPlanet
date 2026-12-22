@@ -1,12 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { record } from '../support/record.ts';
-import { openPlanet, settled } from './planet.ts';
+import { choose, openPlanet, settled } from './planet.ts';
 
 const percentile = (values: number[], share: number): number =>
   [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * share))]!;
 
+/** Speed is measured with trees, peaks and clouds, because that view takes the most work. */
+const naturalView = (page: Page): Promise<void> => page.locator('#layer label', { hasText: 'Natural' }).click();
+
 test('brush responds within 100 ms and the climate settles within 2 s', async ({ page }) => {
   await openPlanet(page);
+  await naturalView(page);
+  await choose(page, 'raise');
   // Times each pointer move until the frame showing its effect has been drawn.
   await page.evaluate(() => {
     const { globe } = window.planet;
@@ -70,6 +75,8 @@ test('brush responds within 100 ms and the climate settles within 2 s', async ({
 
 test('frame rate while idle, turning and sculpting', async ({ page }) => {
   await openPlanet(page);
+  await naturalView(page);
+  await choose(page, 'raise');
   await page.waitForTimeout(500);
   // The page may lower its own detail to keep up. That would hide a slow result, so it counts as a failure here.
   await page.evaluate(() => {

@@ -1,4 +1,4 @@
-import type { Layer } from '../render/palette.ts';
+import { OPENING_LAYER, type Layer } from '../render/palette.ts';
 import { find, makeWayForPanel, narrowScreen } from './find.ts';
 
 export interface LabActions {
@@ -51,7 +51,7 @@ export class Lab {
     this.panel.hidden = true;
     this.keyHome.insertBefore(this.key, this.keyNext);
     for (const step of this.steps) step.open = false;
-    this.actions.chooseLayer('natural');
+    this.actions.chooseLayer(OPENING_LAYER);
     this.finish(false);
   }
 

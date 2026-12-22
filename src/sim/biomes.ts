@@ -1,5 +1,4 @@
-import { BIOME_LIMITS, TEMPERATURE } from './constants.ts';
-import { LAKE } from './hydrology.ts';
+import { BIOME_LIMITS } from './constants.ts';
 import { potentialEvaporation } from './waterBalance.ts';
 
 export const BIOME = {
@@ -29,17 +28,4 @@ export function landBiome(temperatureC: number, rainfallMm: number): Biome {
   if (wetness < limits.grasslandBelow) return temperatureC >= limits.tropicalAboveC ? BIOME.savanna : BIOME.grassland;
   if (temperatureC >= limits.tropicalAboveC) return wetness < limits.savannaBelow ? BIOME.savanna : BIOME.rainforest;
   return temperatureC < limits.borealBelowC ? BIOME.borealForest : BIOME.temperateForest;
-}
-
-export function classifyBiomes(
-  ocean: Uint8Array, lake: Uint8Array, temperatureC: Float32Array, rainfallMm: Float32Array,
-): Uint8Array {
-  const out = new Uint8Array(ocean.length);
-  for (let i = 0; i < out.length; i++) {
-    const t = temperatureC[i]!;
-    if (ocean[i]) out[i] = t < TEMPERATURE.seaIceC ? BIOME.seaIce : BIOME.ocean;
-    else if (t >= BIOME_LIMITS.iceBelowC && (lake[i] === LAKE.open || lake[i] === LAKE.closed)) out[i] = BIOME.lake;
-    else out[i] = landBiome(t, rainfallMm[i]!);
-  }
-  return out;
 }

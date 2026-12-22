@@ -1,5 +1,7 @@
+import { BIOME } from './biomes.ts';
 import { BIOME_LIMITS, DAYS_PER_YEAR, HYDROLOGY } from './constants.ts';
 import { CellQueue } from './cellQueue.ts';
+import { emptyDrawing, isLandPaint, springFlow } from './drawing.ts';
 import { RING, type Grid } from './grid.ts';
 import { actualEvaporation, potentialEvaporation } from './waterBalance.ts';
 
@@ -44,9 +46,14 @@ interface Drainage {
  * than they receive cannot stay full, so they shrink to the size their inflow
  * supports and become the end of the line. Closing one basin can starve the
  * next, so this repeats until nothing changes.
+ *
+ * What the visitor drew comes first. Springs add water, painted lakes take in
+ * whatever reaches them, and painted land stays dry: a hollow there lets its
+ * water through without showing a lake.
  */
 export function computeHydrology(
   grid: Grid, heightM: Float32Array, ocean: Uint8Array, temperatureC: Float32Array, rainfallMm: Float32Array,
+  { paint, spring } = emptyDrawing(grid.cellCount),
 ): Hydrology {
   const { cellCount, areaKm2 } = grid;
   const runoff = new Float64Array(cellCount); // m³/s from ground
@@ -56,12 +63,13 @@ export function computeHydrology(
     const potential = potentialEvaporation(temperatureC[i]!);
     const rain = rainfallMm[i]!;
     const scale = areaKm2[i]! * M3S_PER_MM_KM2;
-    runoff[i] = (rain - actualEvaporation(rain, potential)) * scale;
-    lakeGain[i] = (rain - potential) * scale;
+    const given = springFlow(spring[i]!);
+    runoff[i] = (rain - actualEvaporation(rain, potential)) * scale + given;
+    lakeGain[i] = isLandPaint(paint[i]!) ? runoff[i]! : (rain - potential) * scale + given;
   }
 
   /** Water level of each cell where rivers may end; NaN elsewhere. */
-  const sinkLevel = new Float64Array(cellCount).fill(NaN);
+  const sinkLevel = levelPaintedLakes(grid, heightM, ocean, paint);
   let drainage = fillAndRoute(grid, heightM, ocean, sinkLevel);
   let basins = findBasins(heightM, drainage, sinkLevel);
   let flow = accumulate(drainage, basins, runoff, lakeGain, sinkLevel);
@@ -78,7 +86,9 @@ export function computeHydrology(
   for (let i = 0; i < cellCount; i++) {
     if (ocean[i]) continue;
     dischargeM3S[i] = Math.max(0, flow.discharge[i]!);
-    if (!Number.isNaN(sinkLevel[i]!)) {
+    if (paint[i] === BIOME.lake) lake[i] = LAKE.closed;
+    else if (isLandPaint(paint[i]!)) lake[i] = LAKE.none;
+    else if (!Number.isNaN(sinkLevel[i]!)) {
       const pools = lakeGain[i]! + flow.discharge[i]! - runoff[i]! > 0 || dischargeM3S[i]! >= HYDROLOGY.riverThresholdM3S;
       lake[i] = pools ? LAKE.closed : LAKE.pan;
     } else if (basins.id[i]! >= 0) {
@@ -88,10 +98,37 @@ export function computeHydrology(
   // A closed lake is one body: if any part of it holds water, all of it does.
   spreadClosedLakes(grid, sinkLevel, lake);
   for (let i = 0; i < cellCount; i++) {
-    if (ocean[i] || lake[i] !== LAKE.none || temperatureC[i]! < BIOME_LIMITS.iceBelowC) continue;
+    if (ocean[i] || lake[i] !== LAKE.none) continue;
+    const isIce = isLandPaint(paint[i]!) ? paint[i] === BIOME.ice : temperatureC[i]! < BIOME_LIMITS.iceBelowC;
+    if (isIce) continue;
     if (dischargeM3S[i]! >= HYDROLOGY.riverThresholdM3S) river[i] = 1;
   }
   return { surfaceM: drainage.surfaceM, downstream: drainage.downstream, dischargeM3S, lake, river };
+}
+
+/**
+ * Gives every painted lake one flat surface, at the height of its lowest cell.
+ * NaN where there is none.
+ */
+function levelPaintedLakes(grid: Grid, heightM: Float32Array, ocean: Uint8Array, paint: Uint8Array): Float64Array {
+  const level = new Float64Array(grid.cellCount).fill(NaN);
+  for (let start = 0; start < grid.cellCount; start++) {
+    if (paint[start] !== BIOME.lake || ocean[start] || !Number.isNaN(level[start]!)) continue;
+    const cells = [start];
+    let lowest = heightM[start]!;
+    level[start] = lowest;
+    for (const i of cells) {
+      lowest = Math.min(lowest, heightM[i]!);
+      for (let k = RING * i; k < RING * i + RING; k++) {
+        const j = grid.neighbors[k]!;
+        if (j < 0 || paint[j] !== BIOME.lake || ocean[j] || !Number.isNaN(level[j]!)) continue;
+        level[j] = lowest;
+        cells.push(j);
+      }
+    }
+    for (const i of cells) level[i] = lowest;
+  }
+  return level;
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { Drawing } from '../sim/drawing.ts';
 import type { Climate } from '../sim/simulate.ts';
 import type { WorldSettings } from '../sim/world.ts';
 
@@ -7,6 +8,8 @@ export interface ClimateRequest {
   readonly id: number;
   readonly gridLevel: number;
   readonly elevationM: Float32Array;
+  /** Left out where nothing has been drawn. */
+  readonly drawing?: Drawing;
   readonly settings: WorldSettings;
   /** True while the visitor is mid-change: only a preview is worth making. */
   readonly live: boolean;

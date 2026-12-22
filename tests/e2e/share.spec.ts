@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { withChecksum } from '../support/checksum.ts';
 import { record } from '../support/record.ts';
 import { ENGINES, launch, type Engine } from './engines.ts';
-import { openPlanet, readState, settled } from './planet.ts';
+import { BLANK, choose, openPlanet, readState, settled } from './planet.ts';
 
 const LAND = { x: 600, y: 170 };
 
@@ -39,7 +39,7 @@ interface Shared {
   readonly digest: string;
 }
 
-/** Makes three worlds with the real controls: a gentle edit, a wild one, and Earth. */
+/** Makes four worlds with the real controls: a gentle edit, a wild one, Earth, and one drawn from open sea. */
 async function makeWorlds(page: Page): Promise<Shared[]> {
   const worlds: Shared[] = [];
   const keep = async (name: string): Promise<void> => {
@@ -47,6 +47,7 @@ async function makeWorlds(page: Page): Promise<Shared[]> {
     worlds.push({ name, link: await shareLink(page), biome: await biomes(page), digest: await digest(page) });
   };
   await openPlanet(page);
+  await choose(page, 'raise');
   await drag(page, LAND.x, LAND.y, 6, 220);
   await keep('one ridge');
 
@@ -59,7 +60,7 @@ async function makeWorlds(page: Page): Promise<Shared[]> {
   for (const [tool, x, y, dx, dy] of [
     ['raise', 520, 200, 200, 120], ['lower', 700, 380, -160, 60], ['raise', 480, 420, 260, -40], ['smooth', 560, 260, 140, 90],
   ] as const) {
-    await page.locator(`#tools label[data-tool="${tool}"]`).click();
+    await choose(page, tool);
     await drag(page, x, y, dx, dy);
   }
   await keep('many edits');
@@ -72,6 +73,20 @@ async function makeWorlds(page: Page): Promise<Shared[]> {
   await page.waitForTimeout(1500);
   await drag(page, 600, 300, 60, 30);
   await keep('edited Earth');
+
+  await openPlanet(page, BLANK);
+  await page.locator('#size').fill('45');
+  await drag(page, 540, 260, 180, 130);
+  await page.locator('#size').fill('20');
+  for (const [biome, x, y, dx, dy] of [['Desert', 560, 270, 60, 40], ['Rainforest', 640, 330, 50, 40], ['Lake', 600, 320, 8, 6]] as const) {
+    await page.locator('#biomes label', { hasText: biome }).click();
+    await drag(page, x, y, dx, dy);
+  }
+  await choose(page, 'river');
+  await drag(page, 650, 330, 130, -60);
+  await choose(page, 'water');
+  await drag(page, 700, 460, -20, -60);
+  await keep('drawn from open sea');
   return worlds;
 }
 
@@ -185,11 +200,11 @@ test('a world too large for a link becomes a file, with every edit in it', async
 });
 
 test('bad links and files get a friendly message and a working planet', async ({ page }) => {
-  const errors = await openPlanet(page);
+  const errors = await openPlanet(page, BLANK);
   const good = new URL(await shareLink(page)).hash;
   const fresh = await readState(page);
   const middle = Math.floor(good.length / 2);
-  const newer = withChecksum(Uint8Array.from([2, ...Buffer.from(good.slice(7), 'base64url').subarray(1, -2)]));
+  const newer = withChecksum(Uint8Array.from([3, ...Buffer.from(good.slice(7), 'base64url').subarray(1, -2)]));
   for (const [name, fragment, message] of [
     ['cut short', good.slice(0, -4), 'damaged or incomplete'],
     ['one letter changed', good.slice(0, middle) + (good[middle] === 'A' ? 'B' : 'A') + good.slice(middle + 1), 'damaged or incomplete'],

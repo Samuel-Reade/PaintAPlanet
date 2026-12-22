@@ -1,3 +1,4 @@
+import { copyDrawing, type Drawing } from '../sim/drawing.ts';
 import type { Climate } from '../sim/simulate.ts';
 import type { WorldSettings } from '../sim/world.ts';
 import type { ClimateReply, ClimateRequest, Quality } from './protocol.ts';
@@ -14,6 +15,8 @@ export interface WorldSnapshot {
   readonly gridLevel: number;
   /** Read when a request is sent, so it may keep changing until then. */
   readonly elevationM: Float32Array;
+  /** Read at the same time. Left out where nothing has been drawn. */
+  readonly drawing?: Drawing;
   readonly settings: WorldSettings;
 }
 
@@ -85,7 +88,14 @@ export class ClimateScheduler {
     const elevationM = world.elevationM.slice();
     const { gridLevel, settings } = world;
     this.expectAnswer();
-    this.worker.postMessage({ id, gridLevel, elevationM, settings, live }, [elevationM.buffer]);
+    if (!world.drawing) {
+      this.worker.postMessage({ id, gridLevel, elevationM, settings, live }, [elevationM.buffer]);
+      return;
+    }
+    const drawing = copyDrawing(world.drawing);
+    this.worker.postMessage(
+      { id, gridLevel, elevationM, drawing, settings, live }, [elevationM.buffer, drawing.paint.buffer, drawing.spring.buffer],
+    );
   }
 
   private receive(reply: ClimateReply): void {

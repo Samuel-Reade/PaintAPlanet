@@ -38,13 +38,16 @@ export const TERRAIN = {
   reliefFrequency: 7,
   /** Typical abyssal depth, m (obs: about 4,000 to 5,000). */
   oceanDepthM: 4500,
+  /** Depth of a planet without land, m, and how far it varies. Never within reach of the sea level slider. */
+  emptySeaDepthM: 3500,
+  emptySeaReliefM: 900,
 } as const;
 
 /** How the visitor's brush moves ground. */
 export const BRUSH = {
   /** Strokes store their radius in whole steps of this size, km. */
   radiusStepKm: 20,
-  minRadius: 10,
+  minRadius: 5,
   maxRadius: 60,
   maxStrength: 10,
   /** Height one dab adds at its centre, m per unit of strength (tuned). */
@@ -70,6 +73,39 @@ export const BRUSH = {
   ruggedness: 0.45,
   /** Peaks per planet radius. */
   ruggedFrequency: 11,
+
+  /**
+   * Height that drawing land or a biome adds per dab at its centre, m per unit
+   * of strength (tuned). One pass leaves low country, about 200 m at middle
+   * strength, so that painting land does not turn it into mountains.
+   */
+  drawMetresPerStrength: 5,
+  /** Holding the brush still works this much faster: about 500 m a second (tuned). */
+  lingerBoost: 4,
+  /** New land comes out of the sea at about this height, m (tuned). */
+  landfallM: 40,
+  /** New water is at least this deep, m (tuned). */
+  shallowM: 150,
+  /** Drawing water digs this much faster than drawing land builds (tuned). */
+  deepening: 2.5,
+  /** Lakes sink no lower than this above the sea, m. */
+  lowestLakeM: 2,
+  /** Shallows around new land: their width, km, and their depth at the outer edge, m (tuned). */
+  shelfKm: 360,
+  shelfDepthM: 2400,
+} as const;
+
+/** Rivers drawn by hand. The brush cuts a bed and puts a spring at its upper end. */
+export const RIVER = {
+  /** Each cell of the bed lies at least this much below the one before, m (tuned). */
+  fallM: 2,
+  /** Beds stay above the sea by this much, m. */
+  lowestBedM: 1,
+  /** Water from a spring, m³/s: a base amount plus so much per unit of strength (tuned). */
+  springM3S: 2500,
+  springPerStrength: 1500,
+  /** Longest bed in cells. That is more than once around the planet. */
+  maxCells: 400,
 } as const;
 
 export const OCEAN = {
@@ -157,6 +193,27 @@ export const MOISTURE = {
   spinUpDays: 35,
   /** Largest share of a cell's water that may leave in one step; must stay below 1. */
   courant: 0.95,
+} as const;
+
+/**
+ * Rain on a planet whose climate does not respond, by latitude, mm per year
+ * (obs: rounded means over land). Patches of wetter and drier country lie on
+ * top, always in the same places.
+ */
+export const STEADY = {
+  rain: [
+    { latDeg: 0, mm: 2300 }, { latDeg: 9, mm: 1900 }, { latDeg: 18, mm: 750 }, { latDeg: 26, mm: 190 },
+    { latDeg: 33, mm: 330 }, { latDeg: 41, mm: 640 }, { latDeg: 50, mm: 820 }, { latDeg: 60, mm: 600 },
+    { latDeg: 75, mm: 280 }, { latDeg: 90, mm: 150 },
+  ],
+  /** How much wetter or drier a patch can be, as a share (tuned), and patches per planet radius. */
+  patchiness: 0.55,
+  patchFrequency: 3.2,
+  /** The dry belt and the wet belt around the equator, for explaining a place, degrees. */
+  dryBeltDeg: [16, 36],
+  wetBeltDeg: 16,
+  /** Share of the land profile in temperature, where distance to the sea is left out. */
+  landShare: 0.5,
 } as const;
 
 export const HYDROLOGY = {

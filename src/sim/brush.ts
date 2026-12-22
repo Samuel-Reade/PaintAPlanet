@@ -1,7 +1,13 @@
+import { BIOME } from './biomes.ts';
 import { BRUSH, PLANET_RADIUS_KM } from './constants.ts';
+import { RiverCourse } from './course.ts';
 import { decodeDirection } from './direction.ts';
+import { emptyDrawing, UNPAINTED, type Drawing } from './drawing.ts';
 import { nearestCell, RING, type Grid } from './grid.ts';
-import type { Brush, Stroke } from './world.ts';
+import { draws, type Stroke } from './world.ts';
+
+/** A stroke before it has been drawn. */
+export type StrokeStyle = Omit<Stroke, 'points'>;
 
 /**
  * Applies a stroke point by point. Live sculpting and replaying a finished
@@ -11,7 +17,12 @@ export class StrokeApplier {
   private readonly grid: Grid;
   private readonly elevation: Float32Array;
   private readonly ruggedness: Float32Array;
-  private readonly brush: Brush;
+  private readonly brush: StrokeStyle;
+  private readonly drawing: Drawing;
+  private readonly seaLevelM: number;
+  /** What the drawing tools leave on a cell. */
+  private readonly cover: number;
+  private readonly course: RiverCourse | undefined;
   /** Brush radius as an angle, radians. */
   private readonly reach: number;
   private readonly spacing: number;
@@ -23,23 +34,39 @@ export class StrokeApplier {
   private readonly cells: number[] = [];
   private readonly weights: number[] = [];
   private readonly seen = new Set<number>();
+  private worked = false;
 
-  constructor(grid: Grid, elevation: Float32Array, ruggedness: Float32Array, brush: Brush) {
+  constructor(
+    grid: Grid, elevation: Float32Array, ruggedness: Float32Array, brush: StrokeStyle, drawing = emptyDrawing(grid.cellCount),
+  ) {
     this.grid = grid;
     this.elevation = elevation;
     this.ruggedness = ruggedness;
     this.brush = brush;
+    this.drawing = drawing;
+    this.seaLevelM = brush.seaLevelM ?? 0;
+    this.cover = brush.tool === 'water' ? BIOME.ocean : brush.biome ?? UNPAINTED;
+    if (brush.tool === 'river') this.course = new RiverCourse(grid, elevation, drawing, this.seaLevelM, brush.strength);
     this.reach = (brush.radius * BRUSH.radiusStepKm) / PLANET_RADIUS_KM;
     this.spacing = this.reach * BRUSH.spacing;
+  }
+
+  /** Whether the stroke did anything. Lakes and rivers need land, and there may be none. */
+  get hasWorked(): boolean {
+    return this.course?.flows ?? this.worked;
   }
 
   /** Continues the stroke to an encoded place, or lingers if it has not moved. */
   addPoint(u: number, v: number): void {
     const to = decodeDirection(u, v);
+    if (this.course) {
+      this.course.extend(to);
+      return;
+    }
     const from = this.last;
     this.last = to;
     if (!from || (from[0] === to[0] && from[1] === to[1] && from[2] === to[2])) {
-      this.dab(...to);
+      this.dab(...to, from !== undefined);
       if (!from) this.untilDab = this.spacing;
       return;
     }
@@ -54,8 +81,13 @@ export class StrokeApplier {
     this.untilDab -= angle;
   }
 
-  private dab(x: number, y: number, z: number): void {
+  private dab(x: number, y: number, z: number, lingers = false): void {
     this.collectCells(x, y, z);
+    if (draws(this.brush.tool)) {
+      this.draw(lingers);
+      return;
+    }
+    this.worked = true;
     if (this.brush.tool === 'smooth') this.smooth();
     else this.move(this.brush.tool === 'raise' ? raiseRate : lowerRate, this.brush.tool === 'raise');
   }
@@ -77,6 +109,11 @@ export class StrokeApplier {
       weights.push((1 - t) ** 2);
     };
     visit(this.nearest);
+    if (cells.length === 0) {
+      // The smallest brush can fall between the cells of the coarser grid.
+      cells.push(this.nearest);
+      weights.push(1);
+    }
     for (let head = 0; head < cells.length; head++) {
       for (let k = RING * cells[head]!; k < RING * cells[head]! + RING; k++) {
         const j = neighbors[k]!;
@@ -92,6 +129,59 @@ export class StrokeApplier {
       const height = this.elevation[i]!;
       const share = this.weights[n]! * (rugged ? this.ruggedness[i]! : 1);
       this.elevation[i] = height + amount * share * rate(height);
+    }
+  }
+
+  /**
+   * Covers every cell under the brush, right up to its outline. Land comes out
+   * of the sea at once and then grows the longer the brush works on it. Water
+   * does the same downwards.
+   */
+  private draw(lingers: boolean): void {
+    const { elevation, ruggedness, cells, weights, cover, seaLevelM } = this, { paint, spring } = this.drawing;
+    const amount = this.brush.strength * BRUSH.drawMetresPerStrength * (lingers ? BRUSH.lingerBoost : 1);
+    const isLand = cover >= BIOME.ice;
+    for (let n = 0; n < cells.length; n++) {
+      const i = cells[n]!, change = amount * weights[n]!;
+      let height = elevation[i]! - seaLevelM;
+      if (isLand) {
+        height = height < 0 ? BRUSH.landfallM * ruggedness[i]! : height + change * ruggedness[i]! * raiseRate(height);
+      } else if (cover === BIOME.lake) {
+        // A lake needs land to lie in.
+        if (height < 0) continue;
+        height = Math.max(BRUSH.lowestLakeM, height - change);
+      } else {
+        const isShallow = height > -BRUSH.shallowM;
+        if (isShallow) height = -BRUSH.shallowM;
+        else if (cover === BIOME.ocean) height -= BRUSH.deepening * change * Math.max(0, 1 - (height / BRUSH.floorM) ** 2);
+      }
+      elevation[i] = height + seaLevelM;
+      paint[i] = cover;
+      this.worked = true;
+      // Biomes go over a river without stopping it. Fresh land or water wipes it out.
+      if (cover === UNPAINTED || !isLand) spring[i] = 0;
+    }
+    if (isLand) this.addShelf();
+  }
+
+  /** Surrounds new land with shallows, so it does not stand in the deep like a pillar. */
+  private addShelf(): void {
+    const { elevation, cells, seaLevelM } = this, { neighbors, spacingKm } = this.grid;
+    const reached = new Set(cells);
+    let edge: readonly number[] = cells;
+    for (let km = 0; km < BRUSH.shelfKm; km += spacingKm) {
+      const depth = BRUSH.shallowM + (BRUSH.shelfDepthM - BRUSH.shallowM) * (km / BRUSH.shelfKm);
+      const next: number[] = [];
+      for (const i of edge) {
+        for (let k = RING * i; k < RING * i + RING; k++) {
+          const j = neighbors[k]!;
+          if (j < 0 || reached.has(j)) continue;
+          reached.add(j);
+          next.push(j);
+          if (elevation[j]! < seaLevelM - depth) elevation[j] = seaLevelM - depth;
+        }
+      }
+      edge = next;
     }
   }
 
@@ -133,8 +223,10 @@ function lowerRate(height: number): number {
   return -BRUSH.lowlandCut * Math.max(0, 1 - (height / BRUSH.floorM) ** 2);
 }
 
-/** Replays a finished stroke onto an elevation field in place. */
-export function applyStroke(grid: Grid, elevation: Float32Array, ruggedness: Float32Array, stroke: Stroke): void {
-  const applier = new StrokeApplier(grid, elevation, ruggedness, stroke);
+/** Replays a finished stroke in place. */
+export function applyStroke(
+  grid: Grid, elevation: Float32Array, ruggedness: Float32Array, stroke: Stroke, drawing?: Drawing,
+): void {
+  const applier = new StrokeApplier(grid, elevation, ruggedness, stroke, drawing);
   for (let p = 0; p < stroke.points.length; p += 2) applier.addPoint(stroke.points[p]!, stroke.points[p + 1]!);
 }

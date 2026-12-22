@@ -2,7 +2,8 @@ import type * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CellTextures } from '../../src/render/cellTextures.ts';
 import { LAYERS, paintCell } from '../../src/render/palette.ts';
-import { riverGeometry, surfGeometry } from '../../src/render/ribbons.ts';
+import { surfGeometry } from '../../src/render/ribbons.ts';
+import { riverGeometry } from '../../src/render/rivers.ts';
 import { cloudAt, cloudsOver, propAt, Scenery, type Prop } from '../../src/render/scenery.ts';
 import { BIOME } from '../../src/sim/biomes.ts';
 import { BIOME_LIMITS } from '../../src/sim/constants.ts';
@@ -138,10 +139,10 @@ test('surf runs along every border of land and sea, and nowhere else', () => {
 
 test('rivers are drawn exactly where the simulation has them', () => {
   const { river, downstream } = after.hydrology;
-  const cells = riverGeometry(grid, after).getAttribute('cells'), weights = riverGeometry(grid, after).getAttribute('weights');
+  const cells = riverGeometry(grid, after).getAttribute('cells');
   const drawn = new Set<number>(), allowed = new Set<number>(), wanted = new Set<number>();
-  // A full weight marks the middle of a cell that a river passes through.
-  for (let v = 0; v < cells.count; v++) if (weights.getX(v) === 1) drawn.add(cells.getX(v));
+  // The first of the cells a point hangs from is the one it lies in.
+  for (let v = 0; v < cells.count; v++) drawn.add(cells.getX(v));
   for (let i = 0; i < grid.cellCount; i++) {
     if (!river[i] || downstream[i]! < 0) continue;
     wanted.add(i);
@@ -150,4 +151,28 @@ test('rivers are drawn exactly where the simulation has them', () => {
   expect(wanted.size).toBeGreaterThan(20);
   expect([...wanted].filter((i) => !drawn.has(i))).toEqual([]);
   expect([...drawn].filter((i) => !allowed.has(i))).toEqual([]);
+});
+
+test('rivers bend without a corner, and lie on the ground', () => {
+  const ribbon = riverGeometry(grid, after);
+  const position = ribbon.getAttribute('position'), flow = ribbon.getAttribute('flow'), cells = ribbon.getAttribute('cells');
+  const weights = ribbon.getAttribute('weights');
+  const middle = (v: number): [number, number, number] => [
+    (position.getX(v) + position.getX(v + 1)) / 2, (position.getY(v) + position.getY(v + 1)) / 2, (position.getZ(v) + position.getZ(v + 1)) / 2,
+  ];
+  let corners = 0, bends = 0;
+  // Stations come in pairs, one point on either side of the river.
+  for (let v = 0; v + 5 < position.count; v += 2) {
+    const sum = weights.getX(v) + weights.getY(v) + weights.getZ(v) + weights.getW(v);
+    expect(sum).toBeCloseTo(1, 4);
+    if (cells.getX(v) !== cells.getX(v + 4) || !(flow.getX(v) > flow.getX(v + 2) && flow.getX(v + 2) > flow.getX(v + 4))) continue;
+    const [a, b, c] = [middle(v), middle(v + 2), middle(v + 4)];
+    const before = a.map((x, k) => b[k]! - x), then = b.map((x, k) => c[k]! - x);
+    const lengths = Math.hypot(...before) * Math.hypot(...then);
+    if (lengths === 0) continue;
+    bends++;
+    if (before.reduce((total, x, k) => total + x * then[k]!, 0) / lengths < Math.cos(Math.PI / 4)) corners++;
+  }
+  expect(bends).toBeGreaterThan(100);
+  expect(corners / bends).toBeLessThan(0.01);
 });

@@ -1,5 +1,5 @@
-import { BIOME } from './biomes.ts';
-import { BIOME_LIMITS, MOISTURE, PLANET_RADIUS_KM, TEMPERATURE } from './constants.ts';
+import { BIOME, landBiome, type Biome } from './biomes.ts';
+import { BIOME_LIMITS, MOISTURE, PLANET_RADIUS_KM, STEADY, TEMPERATURE } from './constants.ts';
 import { nearestCell, type Grid } from './grid.ts';
 import { LAKE } from './hydrology.ts';
 import type { Climate } from './simulate.ts';
@@ -36,7 +36,16 @@ const EXPLAIN = {
 export type Cause =
   | 'sea' | 'seaIce' | 'openLake' | 'closedLake' | 'highCold' | 'polarCold' | 'coldPlanet'
   | 'rainShadow' | 'inland' | 'sinkingAir' | 'thirstyAir'
-  | 'climbingAir' | 'meetingWinds' | 'seaWind' | 'coolGround' | 'moistAir';
+  | 'climbingAir' | 'meetingWinds' | 'seaWind' | 'coolGround' | 'moistAir'
+  // Only while the climate is steady.
+  | 'dryBelt' | 'wetBelt' | 'rainyLatitude'
+  | 'drawn';
+
+/** Land biomes in the middle of a sentence. */
+const IN_WORDS: Readonly<Partial<Record<Biome, string>>> = {
+  [BIOME.ice]: 'ice', [BIOME.tundra]: 'tundra', [BIOME.borealForest]: 'boreal forest', [BIOME.temperateForest]: 'temperate forest',
+  [BIOME.grassland]: 'grassland', [BIOME.desert]: 'desert', [BIOME.savanna]: 'savanna', [BIOME.rainforest]: 'rainforest',
+};
 
 export interface Place {
   readonly biome: number;
@@ -68,13 +77,57 @@ type Reason = Pick<Place, 'cause' | 'why'>;
 
 function explain(grid: Grid, climate: Climate, cell: number): Reason {
   const biome = climate.biome[cell]!;
+  if (climate.drawn[cell]) return explainDrawn(climate, cell);
   if (biome === BIOME.ocean || biome === BIOME.seaIce || biome === BIOME.lake) return explainWater(climate, cell);
   if (biome === BIOME.ice || biome === BIOME.tundra) return explainCold(grid, climate, cell);
   const rain = climate.moisture.rainfallMm[cell]!;
   const demand = potentialEvaporation(climate.temperatureC[cell]!);
+  if (!climate.living) return explainSteady(grid, cell, rain, demand);
   return rain < EXPLAIN.dryBelow * demand
     ? explainDry(grid, climate, cell, rain, demand)
     : explainWet(grid, climate, cell, rain, demand);
+}
+
+function explainDrawn(climate: Climate, cell: number): Reason {
+  const biome = climate.biome[cell]!, cause = 'drawn';
+  if (biome === BIOME.ocean) return { cause, why: `Sea because you drew it here, ${metres(-climate.heightM[cell]!)} deep.` };
+  if (biome === BIOME.seaIce) return { cause, why: 'Frozen because you drew ice on the sea here.' };
+  if (biome === BIOME.lake) return { cause, why: 'A lake because you drew it here.' };
+  const own = landBiome(climate.temperatureC[cell]!, climate.moisture.rainfallMm[cell]!);
+  const name = IN_WORDS[biome as Biome]!;
+  return {
+    cause,
+    why: `${name[0]!.toUpperCase()}${name.slice(1)} because you drew it here${
+      own === biome ? ', and it would grow here by itself too' : `; left to itself, this would be ${IN_WORDS[own]!}`}.`,
+  };
+}
+
+/** Rain by latitude, whatever the wind and the mountains do. */
+function explainSteady(grid: Grid, cell: number, rain: number, demand: number): Reason {
+  const latitude = (Math.abs(grid.latitude[cell]!) * 180) / Math.PI;
+  const [from, to] = STEADY.dryBeltDeg;
+  if (rain < EXPLAIN.dryBelow * demand) {
+    return latitude >= from && latitude <= to
+      ? { cause: 'dryBelt', why: `Dry because it lies in the belt between the tropics and the cooler zones, where only ${millimetres(rain, 1)} of rain falls in a year.` }
+      : thirstyAir(rain, demand);
+  }
+  if (latitude < STEADY.wetBeltDeg) {
+    return { cause: 'wetBelt', why: `Wet because it lies near the equator, where rain is heaviest: ${millimetres(rain, 1)} in a year.` };
+  }
+  return demand < EXPLAIN.lowDemandMm
+    ? coolGround(rain, demand)
+    : { cause: 'rainyLatitude', why: `Green because ${millimetres(rain, 1)} of rain falls in a year this far from the equator.` };
+}
+
+function thirstyAir(rain: number, demand: number): Reason {
+  return {
+    cause: 'thirstyAir',
+    why: `Dry because the air could take back ${millimetres(demand)} of water a year, and only ${millimetres(rain, 1)} falls.`,
+  };
+}
+
+function coolGround(rain: number, demand: number): Reason {
+  return { cause: 'coolGround', why: `Damp because the air is cool: ${millimetres(rain, 1)} of rain falls in a year, and the air can take back only ${millimetres(demand)}.` };
 }
 
 function explainWater(climate: Climate, cell: number): Reason {
@@ -128,10 +181,7 @@ function explainDry(grid: Grid, climate: Climate, cell: number, rain: number, de
   if (upliftMmS[cell]! < EXPLAIN.sinkingMmS) {
     return { cause: 'sinkingAir', why: 'Dry because the air sinks here, and sinking air holds on to its water.' };
   }
-  return {
-    cause: 'thirstyAir',
-    why: `Dry because the air could take back ${millimetres(demand)} of water a year, and only ${millimetres(rain, 1)} falls.`,
-  };
+  return thirstyAir(rain, demand);
 }
 
 function explainWet(grid: Grid, climate: Climate, cell: number, rain: number, demand: number): Reason {
@@ -151,9 +201,7 @@ function explainWet(grid: Grid, climate: Climate, cell: number, rain: number, de
   if (from && trail.reachedSea && trail.seaKm < EXPLAIN.coastKm) {
     return { cause: 'seaWind', why: `Wet because the wind comes off the sea, which is about ${kilometres(trail.seaKm)} away to the ${from}.` };
   }
-  if (demand < EXPLAIN.lowDemandMm) {
-    return { cause: 'coolGround', why: `Damp because the air is cool: ${millimetres(rain, 1)} of rain falls in a year, and the air can take back only ${millimetres(demand)}.` };
-  }
+  if (demand < EXPLAIN.lowDemandMm) return coolGround(rain, demand);
   return { cause: 'moistAir', why: `Green because moist air still reaches this far inland and drops ${millimetres(rain, 1)} of rain a year.` };
 }
 

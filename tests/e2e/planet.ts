@@ -4,6 +4,8 @@ import type { DetailGovernor } from '../../src/render/detail.ts';
 import type { Globe } from '../../src/render/globe.ts';
 import type { Grid } from '../../src/sim/grid.ts';
 import type { Climate } from '../../src/sim/simulate.ts';
+import { linkTo } from '../../src/share/link.ts';
+import { DEFAULT_SETTINGS } from '../../src/sim/world.ts';
 
 declare global {
   interface Window {
@@ -12,12 +14,17 @@ declare global {
   }
 }
 
+/** Generated land with a living climate. Its largest continent starts out green. */
+export const CONTINENT = linkTo({ seed: 53, settings: DEFAULT_SETTINGS, strokes: [] }, '/')!;
+/** The page as a new visitor gets it: open sea and a steady climate. */
+export const BLANK = '/';
+
 /** Opens the page and fails the test on any script error. */
-export async function openPlanet(page: Page): Promise<string[]> {
+export async function openPlanet(page: Page, address: typeof CONTINENT | typeof BLANK = CONTINENT): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.goto('/');
+  await page.goto(address);
   await settled(page);
   // Stops the idle turning, so that a screen position always means the same place.
   await page.evaluate(() => window.planet.faceMainland());
@@ -29,6 +36,11 @@ export async function openPlanet(page: Page): Promise<string[]> {
 /** Waits until at least one whole frame has been drawn. */
 export async function frameDrawn(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+/** Picks one of the six tools in the tray. */
+export async function choose(page: Page, tool: 'land' | 'water' | 'river' | 'raise' | 'lower' | 'smooth'): Promise<void> {
+  await page.locator(`#tools label[data-tool="${tool}"]`).click();
 }
 
 export async function settled(page: Page): Promise<void> {

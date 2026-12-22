@@ -5,14 +5,17 @@ import { Gestures, type PointerInput } from '../../src/ui/gestures.ts';
 let log: string[];
 let gestures: Gestures;
 let clock: number;
+/** Whether a move is far enough for the brush to do something. */
+let moves: boolean;
 
 beforeEach(() => {
   log = [];
   clock = 0;
+  moves = true;
   const note = (name: string) => () => { log.push(name); };
   gestures = new Gestures({
     isOnPlanet: (x) => x >= 100 && x <= 300,
-    strokeStart: note('start'), strokeMove: note('move'), strokeLinger: note('linger'),
+    strokeStart: note('start'), strokeMove: () => { log.push('move'); return moves; }, strokeLinger: note('linger'),
     strokeEnd: note('end'), strokeCancel: note('cancel'),
     turn: note('turn'), turnRelease: note('release'), zoom: note('zoom'), tap: note('tap'),
   });
@@ -55,6 +58,25 @@ describe('mouse', () => {
     wait(100);
     gestures.up(input(60, 200));
     expect(did('release')).toBe(false);
+  });
+
+  test('rubbing one spot counts as staying there', () => {
+    const lingers = (): number => log.filter((name) => name === 'linger').length;
+    gestures.down(input(200, 200));
+    gestures.move(input(220, 200));
+    moves = false;
+    for (let n = 0; n < 30; n++) {
+      gestures.move(input(220 + (n % 2), 200));
+      wait(20);
+    }
+    expect(lingers()).toBeGreaterThanOrEqual(3);
+    log = [];
+    moves = true;
+    for (let n = 0; n < 30; n++) {
+      gestures.move(input(220 + n, 200));
+      wait(20);
+    }
+    expect(lingers()).toBe(0);
   });
 
   test('a click is a tap, not a stroke', () => {

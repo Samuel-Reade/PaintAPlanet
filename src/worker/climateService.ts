@@ -1,5 +1,5 @@
 import { getGrid } from '../sim/grid.ts';
-import { climateSteps, previewSteps } from '../sim/simulate.ts';
+import { climateSteps, previewSteps, type RainRecord } from '../sim/simulate.ts';
 import type { Steps } from '../sim/steps.ts';
 import type { ClimateReply, ClimateRequest } from './protocol.ts';
 
@@ -21,6 +21,8 @@ export function createClimateService(
 ): (request: ClimateRequest) => void {
   let waiting: ClimateRequest | undefined;
   let working = false;
+  /** Rain from the last world that got both passes, so that previews start from it. */
+  let last: (RainRecord & { readonly gridLevel: number }) | undefined;
 
   const isStale = (request: ClimateRequest): boolean =>
     waiting !== undefined && !(request.live && waiting.live);
@@ -39,14 +41,24 @@ export function createClimateService(
   }
 
   async function answer(request: ClimateRequest): Promise<void> {
-    const { id, gridLevel, elevationM, settings, live } = request;
+    const { id, gridLevel, elevationM, drawing, settings, live } = request;
     const grid = getGrid(gridLevel);
-    const preview = await run(request, previewSteps(grid, getGrid(gridLevel - 1), elevationM, settings));
+    if (!settings.living) {
+      // Without moving air the full pass is quick enough to be its own preview.
+      const climate = await run(request, climateSteps(grid, elevationM, settings, drawing));
+      if (climate) post({ id, quality: live ? 'preview' : 'full', climate });
+      return;
+    }
+    const baseline = last?.gridLevel === gridLevel ? last : undefined;
+    const preview = await run(request, previewSteps(grid, getGrid(gridLevel - 1), elevationM, settings, drawing, baseline));
     if (!preview) return;
-    post({ id, quality: 'preview', climate: preview });
+    post({ id, quality: 'preview', climate: preview.climate });
     if (live) return;
-    const full = await run(request, climateSteps(grid, elevationM, settings));
-    if (full) post({ id, quality: 'full', climate: full });
+    const full = await run(request, climateSteps(grid, elevationM, settings, drawing));
+    if (!full) return;
+    // Posting gives the arrays away, so keep a copy.
+    last = { gridLevel, rough: preview.roughRainMm, full: full.moisture.rainfallMm.slice() };
+    post({ id, quality: 'full', climate: full });
   }
 
   return (request) => {

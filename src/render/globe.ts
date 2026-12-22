@@ -1,12 +1,15 @@
 import * as THREE from 'three';
+import { BIOME } from '../sim/biomes.ts';
+import { isSeaPaint, UNPAINTED } from '../sim/drawing.ts';
 import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 import { CellTextures, drapeOutline, drapeRibbon, drapeTerrain } from './cellTextures.ts';
 import { DETAILS, type Detail } from './detail.ts';
 import { Orbit } from './orbit.ts';
-import { paintCell, type Layer } from './palette.ts';
-import { riverGeometry, surfGeometry, windGeometry } from './ribbons.ts';
+import { OPENING_LAYER, paintCell, type Layer } from './palette.ts';
+import { surfGeometry, windGeometry } from './ribbons.ts';
+import { drapeRiver, riverGeometry } from './rivers.ts';
 import { Scenery } from './scenery.ts';
 import { sky } from './sky.ts';
 
@@ -48,6 +51,9 @@ export class Globe {
   private readonly camera = new THREE.PerspectiveCamera(VIEW_ANGLE, 1, 0.1, 20);
   private readonly textures: CellTextures;
   private readonly rivers: THREE.Mesh;
+  /** The same ribbons as the rivers, darker and a little wider. */
+  private readonly banks: THREE.Mesh;
+  private readonly flowClock = { value: 0 };
   private readonly surf: THREE.Mesh;
   private readonly wind: THREE.Mesh;
   private readonly scenery: Scenery;
@@ -56,13 +62,15 @@ export class Globe {
   private readonly cursorInk: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   /** Height above sea level of every cell, m, including unfinished strokes. */
   private readonly heightM: Float32Array;
+  /** What the visitor drew on every cell, including unfinished strokes. */
+  private readonly paintOn: Uint8Array;
   /** Where each cell's drawn height is heading, in planet radii. */
   private readonly targetLift: Float32Array;
   private hasTerrain = false;
   private rising = false;
   private fadeSeconds = FADE_SECONDS;
   private climate: Climate | undefined;
-  private layer: Layer = 'natural';
+  private layer = OPENING_LAYER;
   private windWanted = true;
   /** Pixels at the bottom of the canvas that the brush tray covers. */
   private covered = 0;
@@ -72,6 +80,7 @@ export class Globe {
     this.grid = grid;
     this.options = options;
     this.heightM = new Float32Array(grid.cellCount);
+    this.paintOn = new Uint8Array(grid.cellCount).fill(UNPAINTED);
     this.targetLift = new Float32Array(grid.cellCount);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.scene.background = new THREE.Color(SKY);
@@ -84,17 +93,20 @@ export class Globe {
     const ground = new THREE.MeshBasicMaterial();
     const ink = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide, depthWrite: false });
     const water = new THREE.MeshBasicMaterial({ color: 0x40b8e8, side: THREE.DoubleSide });
+    const bank = new THREE.MeshBasicMaterial({ color: 0x1d5f9c, side: THREE.DoubleSide });
     const air = new THREE.MeshBasicMaterial({
       color: 0xffffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
     });
     drapeTerrain(ground, this.textures);
     drapeOutline(ink, this.textures, 0.011);
-    drapeRibbon(water, this.textures, 0.0018);
+    drapeRiver(water, this.textures, 'water', this.flowClock);
+    drapeRiver(bank, this.textures, 'bank', this.flowClock);
     const foam = new THREE.MeshBasicMaterial({ color: 0xe4fbff, side: THREE.DoubleSide });
     drapeRibbon(foam, this.textures, 0.0014);
     drapeRibbon(air, this.textures, 0.055, true);
     this.surf = new THREE.Mesh(new THREE.BufferGeometry(), foam);
     this.rivers = new THREE.Mesh(new THREE.BufferGeometry(), water);
+    this.banks = new THREE.Mesh(this.rivers.geometry, bank);
     this.wind = new THREE.Mesh(new THREE.BufferGeometry(), air);
     const ring = (order: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> => {
       const mesh = new THREE.Mesh(
@@ -109,12 +121,13 @@ export class Globe {
     this.cursorInk.material.color.set(INK);
     this.cursor = ring(2);
     this.scenery = new Scenery(grid, this.textures, INK, options.reducedMotion);
+    this.scenery.group.visible = this.layer === 'natural';
     const terrain = terrainGeometry(grid);
     const outline = new THREE.Mesh(terrain, ink);
     // Drawn first and then painted over, so it only shows around the planet.
     outline.renderOrder = -1;
     this.scene.add(
-      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.rivers, this.wind,
+      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.banks, this.rivers, this.wind,
       this.cursorInk, this.cursor,
       this.scenery.group,
     );
@@ -154,16 +167,17 @@ export class Globe {
   }
 
   /** Shows new ground straight away, keeping the last known climate. */
-  setTerrain(elevationM: Float32Array, seaLevelM: number): void {
+  setTerrain(elevationM: Float32Array, seaLevelM: number, paint: Uint8Array): void {
     const { climate, textures } = this;
     let repaint = false;
     for (let i = 0; i < this.grid.cellCount; i++) {
-      const height = elevationM[i]! - seaLevelM;
-      if (height === this.heightM[i] && this.hasTerrain) continue;
+      const height = Math.fround(elevationM[i]! - seaLevelM), isPainted = paint[i] !== this.paintOn[i];
+      if (height === this.heightM[i] && !isPainted && this.hasTerrain) continue;
       this.heightM[i] = height;
+      this.paintOn[i] = paint[i]!;
       this.targetLift[i] = this.liftOf(i);
-      if (climate && !climate.ocean[i] && this.layer !== 'height') continue;
-      // Sea tint shows depth, and fresh land shows as bare ground.
+      if (climate && !climate.ocean[i] && !isPainted && height >= 0 && this.layer !== 'height') continue;
+      // Sea tint shows depth, drawn land its biome, and other fresh land shows as bare ground.
       this.paint(i, textures.fromColor);
       this.paint(i, textures.toColor);
       repaint = true;
@@ -182,6 +196,7 @@ export class Globe {
     this.fadeSeconds = live ? LIVE_FADE_SECONDS : FADE_SECONDS;
     this.repaint();
     replaceGeometry(this.rivers, riverGeometry(this.grid, climate));
+    this.banks.geometry = this.rivers.geometry;
     replaceGeometry(this.surf, surfGeometry(this.grid, climate));
     replaceGeometry(this.wind, windGeometry(this.grid, climate));
     this.scenery.update(climate);
@@ -247,6 +262,7 @@ export class Globe {
     this.orbit.update(seconds);
     this.rise(seconds);
     this.scenery.animate(this.options.reducedMotion ? 0 : seconds);
+    if (!this.options.reducedMotion) this.flowClock.value += seconds;
     const { fade } = this.textures.uniforms;
     if (fade.value < 1) {
       fade.value = Math.min(1, fade.value + seconds / this.fadeSeconds);
@@ -276,8 +292,11 @@ export class Globe {
   private liftOf(cell: number): number {
     const { climate } = this;
     let height = this.heightM[cell]!;
-    if (!climate || climate.ocean[cell]) {
+    if (!climate || climate.ocean[cell] || isSeaPaint(this.paintOn[cell]!)) {
       height = Math.max(0, height);
+    } else if (this.paintOn[cell] === BIOME.lake) {
+      // Flat, however bumpy the ground was. A lake just drawn has no level yet.
+      if (climate.biome[cell] === BIOME.lake) height = climate.hydrology.surfaceM[cell]!;
     } else {
       const { lake, surfaceM } = climate.hydrology;
       if (lake[cell] === LAKE.open || lake[cell] === LAKE.closed) height = Math.max(height, surfaceM[cell]!);
@@ -293,7 +312,7 @@ export class Globe {
   }
 
   private paint(cell: number, out: Uint8Array): void {
-    paintCell(this.climate, this.layer, cell, this.heightM[cell]!, out, 4 * cell);
+    paintCell(this.climate, this.layer, cell, this.heightM[cell]!, out, 4 * cell, this.paintOn[cell]);
   }
 
   private ringGeometry(at: readonly [number, number, number], reach: number, thickness: number): THREE.BufferGeometry {

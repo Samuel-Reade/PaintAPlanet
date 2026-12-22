@@ -17,8 +17,12 @@ export function robustnessSuite(block: number, edits: number): void {
 
     const actions: Record<string, () => Promise<void>> = {
       stroke: async () => {
-        await page.keyboard.press(pick(['1', '1', '2', '3']));
-        await page.locator('#size').fill(String(Math.floor(between(10, 61))));
+        // Any of the six tools, or one of the ten biomes.
+        if (random() < 0.7) await page.keyboard.press(String(Math.floor(between(1, 7))));
+        else await page.locator('#biomes label').nth(Math.floor(between(0, 10))).click();
+        const sized = await page.locator('#size').isEnabled();
+        const size = String(Math.floor(between(10, 61)));
+        if (sized) await page.locator('#size').fill(size);
         await page.locator('#strength').fill(String(Math.floor(between(1, 11))));
         await page.mouse.move(between(380, 900), between(80, 620));
         await page.mouse.down();
@@ -27,8 +31,11 @@ export function robustnessSuite(block: number, edits: number): void {
       },
       sea: () => page.locator('#sea').fill(String(50 * Math.round(between(-20, 20)))),
       warmth: () => page.locator('#warmth').fill(String(Math.round(between(-10, 10)))),
-      spin: () => page.locator('#spin').click(),
+      // Only a living climate has wind to turn around.
+      spin: async () => { if (await page.locator('#spin').isVisible()) await page.locator('#spin').click(); },
+      living: () => page.locator('#living').click(),
       world: () => page.locator('#new-world').click(),
+      blank: () => page.locator('#blank-world').click(),
       undo: () => page.keyboard.press('ControlOrMeta+z'),
       redo: () => page.keyboard.press('ControlOrMeta+Shift+z'),
       turn: async () => {
@@ -39,7 +46,7 @@ export function robustnessSuite(block: number, edits: number): void {
       },
     };
     const deck = [
-      ...Array<string>(10).fill('stroke'), 'sea', 'sea', 'warmth', 'spin', 'world', 'undo', 'undo', 'undo', 'redo', 'redo',
+      ...Array<string>(10).fill('stroke'), 'sea', 'sea', 'warmth', 'spin', 'living', 'world', 'blank', 'undo', 'undo', 'undo', 'redo', 'redo',
     ];
 
     for (let n = 1; n <= edits; n++) {

@@ -3,15 +3,19 @@ import { Session } from '../../src/app/session.ts';
 import { BitReader, BitWriter, fold, unfold } from '../../src/share/bits.ts';
 import { brushWork, decodeWorld, encodeWorld, MAX_WORK, WorldFormatError } from '../../src/share/codec.ts';
 import { linkTo, MAX_FILE_BYTES, MAX_LINK_LENGTH, worldInFile, worldInFragment } from '../../src/share/link.ts';
+import type { Biome } from '../../src/sim/biomes.ts';
+import { BRUSH } from '../../src/sim/constants.ts';
 import { decodeDirection, DIRECTION_STEPS } from '../../src/sim/direction.ts';
 import { getGrid, nearestCell } from '../../src/sim/grid.ts';
 import { createRandom } from '../../src/sim/noise.ts';
-import { DEFAULT_SETTINGS, type Stroke, type World } from '../../src/sim/world.ts';
+import { DEFAULT_SETTINGS, draws, OCEAN_SEED, type Stroke, type Tool, type World } from '../../src/sim/world.ts';
 import { withChecksum } from '../support/checksum.ts';
 
 const PAGE = 'https://example.test/planet/';
 const random = createRandom(12);
 const whole = (from: number, to: number): number => from + Math.floor(random() * (to - from + 1));
+
+const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth', 'land', 'water', 'river', 'biome'];
 
 /** A drag of small steps, as a hand makes them, with a pause here and there. */
 function drag(points: number): Stroke {
@@ -21,13 +25,18 @@ function drag(points: number): Stroke {
     if (random() > 0.1) [u, v] = [u + whole(-12, 12), v + whole(-12, 12)];
     path.push(u, v);
   }
-  return { tool: (['raise', 'lower', 'smooth'] as const)[whole(0, 2)]!, radius: whole(10, 60), strength: whole(1, 10), points: path };
+  const tool = TOOLS[whole(0, TOOLS.length - 1)]!;
+  return {
+    tool, radius: whole(BRUSH.minRadius, 60), strength: whole(1, 10), points: path,
+    ...(tool === 'biome' && { biome: whole(1, 10) as Biome }),
+    ...((draws(tool) || tool === 'river') && { seaLevelM: 50 * whole(-20, 20) }),
+  };
 }
 
 function randomWorld(strokes: number): World {
   return {
-    seed: whole(0, 999_999),
-    settings: { seaLevelM: 50 * whole(-20, 20), warmthC: 0.5 * whole(-20, 20), spin: random() < 0.5 ? 1 : -1 },
+    seed: random() < 0.2 ? OCEAN_SEED : whole(0, 999_999),
+    settings: { seaLevelM: 50 * whole(-20, 20), warmthC: 0.5 * whole(-20, 20), spin: random() < 0.5 ? 1 : -1, living: random() < 0.5 },
     strokes: Array.from({ length: strokes }, () => drag(whole(1, 60))),
   };
 }
@@ -109,7 +118,7 @@ describe('untrusted data', () => {
     for (let n = 0; n < 20_000; n++) {
       // Half are pure noise, half are real worlds with a few bits changed.
       const body = n % 2 === 0
-        ? Uint8Array.from([1, ...Array.from({ length: whole(1, 60) }, () => whole(0, 255))])
+        ? Uint8Array.from([whole(1, 2), ...Array.from({ length: whole(1, 60) }, () => whole(0, 255))])
         : encodeWorld(randomWorld(whole(0, 2))).slice(0, -2);
       if (n % 2 === 1) for (let k = whole(1, 3); k > 0; k--) body[whole(1, body.length - 1)]! ^= 1 << whole(0, 7);
       const bytes = withChecksum(body);
@@ -124,7 +133,7 @@ describe('untrusted data', () => {
       expect(Math.abs(world.settings.seaLevelM)).toBeLessThanOrEqual(1000);
       expect(Math.abs(world.settings.warmthC)).toBeLessThanOrEqual(10);
       for (const { radius, strength, points } of world.strokes) {
-        expect(radius >= 10 && radius <= 60 && strength >= 1 && strength <= 10).toBe(true);
+        expect(radius >= BRUSH.minRadius && radius <= 60 && strength >= 1 && strength <= 10).toBe(true);
         expect(points.length >= 2 && points.length % 2 === 0).toBe(true);
         expect(points.every((p) => Number.isInteger(p) && p >= 0 && p <= DIRECTION_STEPS)).toBe(true);
       }
@@ -140,9 +149,9 @@ describe('untrusted data', () => {
   });
 
   test('tells a world from a newer version apart from a garbled one', () => {
-    const newer = Uint8Array.from([2, ...good.subarray(1, -2)]);
+    const newer = Uint8Array.from([3, ...good.subarray(1, -2)]);
     expect(() => decode(withChecksum(newer))).toThrow(/newer version/);
-    expect(() => decode(Uint8Array.from([2, ...good.subarray(1)]))).toThrow(/damaged/);
+    expect(() => decode(Uint8Array.from([3, ...good.subarray(1)]))).toThrow(/damaged/);
     expect(() => decode(withChecksum(Uint8Array.from([0, ...good.subarray(1, -2)])))).toThrow(/damaged/);
   });
 
@@ -169,7 +178,7 @@ test('a link from the first release still makes the same ground', () => {
   const sculpted = world.strokes.flatMap(({ points }) =>
     [0, 10, 20].map((n) => nearestCell(grid, ...decodeDirection(points[2 * n]!, points[2 * n + 1]!))));
   const heights = [...sculpted, 0, 400, 800, 1200, 1600, 2000].map((cell) => Math.round(elevationM[cell]!));
-  expect(world.settings).toEqual({ seaLevelM: 120, warmthC: 1.5, spin: -1 });
+  expect(world.settings).toEqual({ seaLevelM: 120, warmthC: 1.5, spin: -1, living: true });
   expect(world.strokes.map((stroke) => stroke.points.length / 2)).toEqual([21, 21, 21]);
   expect(heights).toEqual([1059, 289, -1061, -3927, -739, -2509, -2976, 289, 1603, 386, 280, -3579, -3608, -747, -3629]);
 });

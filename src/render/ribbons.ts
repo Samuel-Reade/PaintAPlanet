@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { RING, ringSize, type Grid } from '../sim/grid.ts';
-import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 
 /** Arrow cells: the first 642 cells of any grid are the evenly spread level 3. */
@@ -14,39 +13,11 @@ interface Station {
   readonly weights: readonly [number, number, number, number];
 }
 
-/** Rivers as strips that follow the terrain, wider where they carry more. */
-export function riverGeometry(grid: Grid, climate: Climate): THREE.BufferGeometry {
-  const { river, downstream, dischargeM3S, lake } = climate.hydrology;
-  const builder = new RibbonBuilder();
-  for (let i = 0; i < grid.cellCount; i++) {
-    const next = downstream[i]!;
-    if (!river[i] || next < 0) continue;
-    const width = 0.0022 + 0.00005 * Math.sqrt(dischargeM3S[i]!);
-    const border = borderStation(grid, i, next);
-    builder.strip(centerStation(grid, i), border, width);
-    // Rivers stop at the shore instead of running to the middle of the water.
-    if (!climate.ocean[next] && lake[next] === LAKE.none) builder.strip(border, centerStation(grid, next), width);
-  }
-  return builder.build();
-}
-
 function centerStation(grid: Grid, cell: number): Station {
   return {
     place: new THREE.Vector3().fromArray(grid.centers, 3 * cell),
     cells: [cell, cell, cell, cell], weights: [1, 0, 0, 0],
   };
-}
-
-/** Halfway along the border of two cells, whose height also involves the cells at each end. */
-function borderStation(grid: Grid, a: number, b: number): Station {
-  const sides = ringSize(grid.neighbors, a);
-  let slot = 0;
-  while (grid.neighbors[RING * a + slot] !== b) slot++;
-  const before = grid.neighbors[RING * a + ((slot + sides - 1) % sides)]!;
-  const after = grid.neighbors[RING * a + ((slot + 1) % sides)]!;
-  const place = new THREE.Vector3().fromArray(grid.centers, 3 * a)
-    .add(new THREE.Vector3().fromArray(grid.centers, 3 * b)).normalize();
-  return { place, cells: [a, b, before, after], weights: [1 / 3, 1 / 3, 1 / 6, 1 / 6] };
 }
 
 /**
