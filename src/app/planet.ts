@@ -125,7 +125,7 @@ async function tryToOpen(find: () => World | Promise<World>): Promise<void> {
 }
 
 /** The map on display. */
-let layer: Layer = 'biome';
+let layer: Layer = 'natural';
 /** The place the visitor asked about, if any. */
 let pin: { readonly at: readonly [number, number, number]; readonly cell: number } | undefined;
 

@@ -49,8 +49,11 @@ const FLOW: readonly Stop[] = [
   [0, [246, 230, 190]], [1, [226, 220, 176]], [2, [160, 210, 190]], [3, [84, 180, 212]], [4, [30, 112, 190]], [5, [22, 42, 118]],
 ];
 
-/** The maps, in the order the simulation works them out, after the finished picture. */
-export type Layer = 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers';
+/**
+ * The planet with its trees, peaks and clouds, and then the maps. Maps are bare
+ * cells. Biomes have the same colours as the natural view, with nothing on them.
+ */
+export type Layer = 'natural' | 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers';
 
 export interface LayerStyle {
   readonly label: string;
@@ -60,6 +63,7 @@ export interface LayerStyle {
 }
 
 export const LAYERS: Readonly<Record<Layer, LayerStyle>> = {
+  natural: { label: 'Natural', legend: Object.values(BIOME_STYLE) },
   biome: { label: 'Biomes', legend: Object.values(BIOME_STYLE) },
   height: { label: 'Elevation', legend: legendOf(HEIGHT), unit: 'metres above sea level' },
   temperature: { label: 'Temperature', legend: legendOf(TEMPERATURE), unit: '°C, average over the year' },
@@ -77,6 +81,7 @@ export function readLayer(grid: Grid, climate: Climate, layer: Layer, cell: numb
   const amount = (value: number, digits = 0): string =>
     value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   switch (layer) {
+    case 'natural':
     case 'biome': return BIOME_STYLE[climate.biome[cell]!]!.label;
     case 'height': return `${amount(heightM)} m`;
     case 'temperature': return `${amount(climate.temperatureC[cell]!, 1)} °C`;
@@ -130,6 +135,7 @@ export function paintCell(
 
 function cellColor(climate: Climate, layer: Layer, cell: number, heightM: number): Rgb {
   switch (layer) {
+    case 'natural':
     case 'biome': {
       const biome = climate.biome[cell]!;
       if (climate.ocean[cell] && heightM >= 0) return BARE_GROUND;

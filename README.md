@@ -146,7 +146,8 @@ To see it, open **Look inside** and press **Load the real Earth**. You can sculp
 ## What the picture shows
 
 Nothing is placed for looks. Everything on the planet is read from the simulation,
-in [src/render](src/render).
+in [src/render](src/render). The page opens in the natural view, with trees, peaks
+and clouds. The six maps, biomes included, show bare hexagons.
 
 | On screen | Where it comes from |
 |---|---|

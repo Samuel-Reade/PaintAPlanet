@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from '../../src/sim/world.ts';
 const grid = getGrid(4);
 const elevation = testContinent(grid, 3, 15);
 const climate = simulateClimate(grid, elevation, DEFAULT_SETTINGS);
-const scales = (Object.keys(LAYERS) as Layer[]).filter((layer) => layer !== 'biome');
+const scales = (Object.keys(LAYERS) as Layer[]).filter((layer) => layer !== 'natural' && layer !== 'biome');
 
 /** A one-cell climate where the map in question shows the given value. */
 function showing(layer: Layer, value: number): { climate: Climate; heightM: number } {

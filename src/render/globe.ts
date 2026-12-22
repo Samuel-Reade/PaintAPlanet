@@ -62,7 +62,7 @@ export class Globe {
   private rising = false;
   private fadeSeconds = FADE_SECONDS;
   private climate: Climate | undefined;
-  private layer: Layer = 'biome';
+  private layer: Layer = 'natural';
   private windWanted = true;
   /** Pixels at the bottom of the canvas that the brush tray covers. */
   private covered = 0;
@@ -189,8 +189,8 @@ export class Globe {
 
   setLayer(layer: Layer): void {
     this.layer = layer;
-    // Trees and clouds would cover the numbers on the other maps.
-    this.scenery.group.visible = layer === 'biome';
+    // Trees, peaks and clouds would cover the cells of a map.
+    this.scenery.group.visible = layer === 'natural';
     this.windVisible = this.windWanted;
     this.repaint();
   }

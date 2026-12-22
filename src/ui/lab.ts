@@ -51,7 +51,7 @@ export class Lab {
     this.panel.hidden = true;
     this.keyHome.insertBefore(this.key, this.keyNext);
     for (const step of this.steps) step.open = false;
-    this.actions.chooseLayer('biome');
+    this.actions.chooseLayer('natural');
     this.finish(false);
   }
 

@@ -73,7 +73,7 @@ export class Bench {
     toggle('wind', (on) => actions.showWind(on));
     toggle('sound', (on) => actions.playSound(on));
     window.addEventListener('keydown', (event) => this.shortcut(event));
-    this.showLegend('biome');
+    this.showLegend('natural');
   }
 
   get brush(): Brush {
@@ -153,7 +153,7 @@ export class Bench {
 
 function layerChoice(layer: Layer): HTMLLabelElement {
   const choice = document.createElement('label'), input = document.createElement('input');
-  Object.assign(input, { type: 'radio', name: 'layer', value: layer, checked: layer === 'biome' });
+  Object.assign(input, { type: 'radio', name: 'layer', value: layer, checked: layer === 'natural' });
   choice.append(input, LAYERS[layer].label);
   return choice;
 }

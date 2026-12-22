@@ -116,9 +116,33 @@ test('the lab shows a map, a scale with its unit, and a reading in words for eac
   await page.locator('#close-lab').click();
   await expect(lab).toBeHidden();
   await expect(page.locator('#look')).toBeFocused();
-  await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
+  await expect(page.locator('#layer input[value="natural"]')).toBeChecked();
   await expect(page.locator('#world #legend')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('maps are bare cells, and only the natural view has trees, peaks and clouds', async ({ page }) => {
+  await openPlanet(page);
+  const hasScenery = () => page.evaluate(() => (window.planet.globe as unknown as { scenery: { group: { visible: boolean } } }).scenery.group.visible);
+  expect(await hasScenery()).toBe(true);
+  for (const layer of ['biome', 'height', 'temperature', 'wind', 'rainfall', 'rivers']) {
+    await page.locator('#layer label', { has: page.locator(`[value="${layer}"]`) }).click();
+    expect(await hasScenery(), layer).toBe(false);
+  }
+  // New climates must not bring the trees back.
+  await page.locator('#layer label', { hasText: 'Biomes' }).click();
+  await page.locator('#new-world').click();
+  await settled(page);
+  expect(await hasScenery()).toBe(false);
+  await expect(page.locator('#legend')).toContainText('Rainforest');
+  // In the lab, the trees arrive with the last step.
+  await page.locator('#look').click();
+  await page.locator('#steps summary', { hasText: '7. Biomes' }).click();
+  await expect(page.locator('#layer input[value="biome"]')).toBeChecked();
+  expect(await hasScenery()).toBe(false);
+  await page.locator('#steps summary', { hasText: '8. Growth' }).click();
+  await expect(page.locator('#layer input[value="natural"]')).toBeChecked();
+  expect(await hasScenery()).toBe(true);
 });
 
 test('the lab and its maps work from the keyboard alone', async ({ page }) => {
