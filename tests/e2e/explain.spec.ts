@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openPlanet, readState, settled } from './planet.ts';
+import { frameDrawn, openPlanet, readState, settled } from './planet.ts';
 
 const LAND = { x: 540, y: 260 };
 
@@ -33,6 +33,7 @@ test('a click explains the place, with the simulation\'s own numbers', async ({ 
   await expect(page.locator('#place-why')).toHaveText(/^[A-Z].*\.$/);
   expect(await readState(page)).toEqual(before);
   // The pin marks the spot that was clicked, and the card does not cover it.
+  await frameDrawn(page);
   const pin = (await page.locator('#pin').boundingBox())!, box = (await card(page).boundingBox())!;
   expect(Math.abs(pin.x + pin.width / 2 - LAND.x)).toBeLessThan(3);
   expect(Math.abs(pin.y + pin.height / 2 - LAND.y)).toBeLessThan(3);
@@ -66,6 +67,8 @@ test('the pin stays on its place when the planet turns, and hides behind it', as
   await page.mouse.click(LAND.x, LAND.y);
   const title = await page.locator('#place-title').textContent();
   const pinX = async (): Promise<number> => (await page.locator('#pin').boundingBox())!.x;
+  // The pin reaches its place when the next frame is drawn.
+  await frameDrawn(page);
   const before = await pinX();
   await page.evaluate(() => window.planet.globe.orbit.turnBy(0.2, 0));
   await expect.poll(pinX).toBeLessThan(before - 20);

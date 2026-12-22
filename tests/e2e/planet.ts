@@ -22,18 +22,18 @@ export async function openPlanet(page: Page): Promise<string[]> {
   // Stops the idle turning, so that a screen position always means the same place.
   await page.evaluate(() => window.planet.faceMainland());
   // The camera moves when the next frame is drawn.
-  await twoFrames(page);
+  await frameDrawn(page);
   return errors;
 }
 
 /** Waits until at least one whole frame has been drawn. */
-async function twoFrames(page: Page): Promise<void> {
+export async function frameDrawn(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
 export async function settled(page: Page): Promise<void> {
   // A frame first, so a change made just now has reached the scheduler.
-  await twoFrames(page);
+  await frameDrawn(page);
   await expect(page.locator('html')).toHaveAttribute('data-climate', 'settled', { timeout: 15_000 });
 }
 

@@ -68,6 +68,22 @@ test('one finger sculpts, and a tap does not', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('a quick tap is still a tap when the page freezes for a moment', async ({ page }) => {
+  await openPlanet(page);
+  const hand = await Hand.over(page);
+  const before = await readState(page);
+  await page.evaluate(() => {
+    setTimeout(() => {
+      for (const end = performance.now() + 700; performance.now() < end;);
+    }, 30);
+  });
+  await page.waitForTimeout(60);
+  await hand.land(1, 180, 200);
+  await hand.lift(1);
+  await expect(page.locator('#place')).toBeVisible();
+  expect(await readState(page)).toEqual(before);
+});
+
 test('two-finger turns never sculpt, however unevenly the fingers land', async ({ page }) => {
   await openPlanet(page);
   const hand = await Hand.over(page);

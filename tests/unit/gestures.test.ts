@@ -65,6 +65,15 @@ describe('mouse', () => {
     expect(log).toEqual(['tap']);
   });
 
+  test('a click during a frozen moment is still a click', () => {
+    gestures.down(input(200, 200));
+    // No frame is drawn for half a second, and the first one after it comes before the release.
+    clock += 500;
+    gestures.tick(clock);
+    gestures.up(input(200, 200));
+    expect(log).toEqual(['tap']);
+  });
+
   test('pressing and holding sculpts in place', () => {
     gestures.down(input(200, 200));
     wait(1000);

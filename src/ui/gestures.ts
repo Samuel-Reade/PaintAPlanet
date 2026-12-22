@@ -49,7 +49,11 @@ interface Point {
 type Mode =
   | { readonly kind: 'idle' }
   /** Pressed on the planet; could become a tap, a stroke or a turn. */
-  | { readonly kind: 'pressed'; readonly at: Point; readonly since: number; readonly slop: number; readonly wait: number }
+  | {
+    readonly kind: 'pressed'; readonly at: Point; readonly since: number; readonly slop: number; readonly wait: number;
+    /** The first frame after the press. A frozen page must not turn a quick tap into a hold. */
+    seen?: number;
+  }
   | { readonly kind: 'stroke'; readonly since: number; lastActive: number }
   | { readonly kind: 'turn'; vx: number; vy: number; lastMove: number }
   | { readonly kind: 'pinch'; center: Point; spread: number }
@@ -142,8 +146,8 @@ export class Gestures {
     if (mode.kind === 'pressed') {
       const now = [...this.pointers.values()][0]!;
       const moved = Math.hypot(now.x - mode.at.x, now.y - mode.at.y) > mode.slop;
-      const age = time - mode.since;
-      if (moved ? age >= mode.wait : age >= HOLD_MS) this.startStroke(mode.at, now, time);
+      mode.seen ??= time;
+      if (moved ? time - mode.since >= mode.wait : time - mode.seen >= HOLD_MS) this.startStroke(mode.at, now, time);
     } else if (mode.kind === 'stroke' && time - mode.lastActive >= LINGER_MS) {
       mode.lastActive = time;
       this.actions.strokeLinger();

@@ -1,6 +1,6 @@
 import { devices, expect, test, type BrowserContextOptions, type Page } from '@playwright/test';
 import { launch, type Engine } from './engines.ts';
-import { openPlanet, readState, settled } from './planet.ts';
+import { frameDrawn, openPlanet, readState, settled } from './planet.ts';
 
 /** The panels and the hint that cover each other, or stick out of the screen. */
 const clashes = (page: Page): Promise<string[]> => page.evaluate(() => {
@@ -26,6 +26,7 @@ for (const [name, width, height, hasTouch] of [
     expect(await clashes(page), 'at the start').toEqual([]);
     await page.mouse.click(width / 2, height * 0.4);
     await expect(page.locator('#place')).toBeVisible();
+    await frameDrawn(page);
     expect(await clashes(page), 'with a place card').toEqual([]);
     const world = page.locator('#world');
     if (await world.getAttribute('open') === null) await page.locator('#world summary').click();
