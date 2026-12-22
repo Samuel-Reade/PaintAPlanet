@@ -1,9 +1,8 @@
-import { BIOME, landBiome, type Biome } from './biomes.ts';
+import { BIOME, type Biome } from './biomes.ts';
 import { BIOME_LIMITS, MOISTURE, PLANET_RADIUS_KM, STEADY, TEMPERATURE } from './constants.ts';
 import { nearestCell, type Grid } from './grid.ts';
 import { LAKE } from './hydrology.ts';
 import type { Climate } from './simulate.ts';
-import { potentialEvaporation } from './waterBalance.ts';
 
 /** Thresholds for putting a cause into words. They change no climate, only which sentence is chosen. */
 const EXPLAIN = {
@@ -81,7 +80,7 @@ function explain(grid: Grid, climate: Climate, cell: number): Reason {
   if (biome === BIOME.ocean || biome === BIOME.seaIce || biome === BIOME.lake) return explainWater(climate, cell);
   if (biome === BIOME.ice || biome === BIOME.tundra) return explainCold(grid, climate, cell);
   const rain = climate.moisture.rainfallMm[cell]!;
-  const demand = potentialEvaporation(climate.temperatureC[cell]!);
+  const demand = climate.demandMm[cell]!;
   if (!climate.living) return explainSteady(grid, cell, rain, demand);
   return rain < EXPLAIN.dryBelow * demand
     ? explainDry(grid, climate, cell, rain, demand)
@@ -93,7 +92,7 @@ function explainDrawn(climate: Climate, cell: number): Reason {
   if (biome === BIOME.ocean) return { cause, why: `Sea because you drew it here, ${metres(-climate.heightM[cell]!)} deep.` };
   if (biome === BIOME.seaIce) return { cause, why: 'Frozen because you drew ice on the sea here.' };
   if (biome === BIOME.lake) return { cause, why: 'A lake because you drew it here.' };
-  const own = landBiome(climate.temperatureC[cell]!, climate.moisture.rainfallMm[cell]!);
+  const own = climate.own[cell]! as Biome;
   const name = IN_WORDS[biome as Biome]!;
   return {
     cause,

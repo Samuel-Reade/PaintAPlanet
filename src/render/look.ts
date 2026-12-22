@@ -29,6 +29,8 @@ const GROWTH: Readonly<Record<number, Growth>> = {
 /** Trees thin out between these heights, and snow covers the ground between those, m. */
 const TREE_LINE_M = [1900, 3000] as const;
 const SNOW_LINE_M = [2300, 4300] as const;
+/** On the real Earth, dry heights such as Tibet stay bare: rain and snow for no cover and for full cover, mm a year. */
+const SNOWFALL_MM = [250, 1100] as const;
 /** Even the highest mountains keep some bare rock. */
 const HIGH_SNOW = 0.72;
 /** Clouds need more than the first rainfall and are thickest at the second, mm a year. */
@@ -69,8 +71,9 @@ export function readLook(grid: Grid, climate: Climate | undefined, heightM: Floa
     const land = isLake || isSea ? 0 : 1, { ground: color, trees, snow } = GROWTH[shown] ?? GROWTH[BARE]!;
     for (let c = 0; c < 3; c++) ground[4 * i + c] = land * color[c]!;
     ground[4 * i + 3] = land;
+    const snowfall = climate?.measured ? rise(SNOWFALL_MM, climate.moisture.rainfallMm[i]!) : 1;
     cover[4 * i] = land * trees * (1 - rise(TREE_LINE_M, height));
-    cover[4 * i + 1] = land * Math.max(snow, HIGH_SNOW * rise(SNOW_LINE_M, height));
+    cover[4 * i + 1] = land * Math.max(snow, HIGH_SNOW * rise(SNOW_LINE_M, height) * snowfall);
     const isFrozen = land === 0 && (shown === BIOME.seaIce || shown === BIOME.ice);
     hasIce ||= isFrozen;
     cover[4 * i + 2] = Number(isFrozen);

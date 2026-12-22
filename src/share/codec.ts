@@ -20,7 +20,9 @@ import { BitReader, BitWriter, fold, unfold } from './bits.ts';
  *
  * A change to anything above needs a new version number, and code that still
  * reads the old one. So does a change to the terrain noise or the brush, since
- * a world is stored as the recipe for its ground, not the ground itself.
+ * a world is stored as the recipe for its ground, not the ground itself. The real
+ * Earth is the exception: it may be corrected, and old edits then land on the
+ * corrected ground.
  */
 export const FORMAT_VERSION = 2;
 

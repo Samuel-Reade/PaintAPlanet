@@ -1,6 +1,6 @@
 import { Session } from './session.ts';
 import { readEarth } from '../earth/earth.ts';
-import earthUrl from '../earth/elevation.bin?url';
+import earthUrl from '../earth/earth.bin?url';
 import { DetailGovernor, DETAILS } from '../render/detail.ts';
 import { Globe } from '../render/globe.ts';
 import { biomeStyle, LAYERS, OPENING_LAYER, readLayer } from '../render/palette.ts';
@@ -12,6 +12,7 @@ import { BIOME } from '../sim/biomes.ts';
 import { BRUSH, GRID_LEVEL } from '../sim/constants.ts';
 import { describePlace } from '../sim/explain.ts';
 import { getGrid, nearestCell } from '../sim/grid.ts';
+import type { Observed } from '../sim/observed.ts';
 import { findRidgeSite } from '../sim/scenarios.ts';
 import { findShore, type Climate } from '../sim/simulate.ts';
 import { DEFAULT_SETTINGS, EARTH_SEED, OCEAN_SEED, type Brush, type Tool, type World } from '../sim/world.ts';
@@ -116,12 +117,16 @@ function showWind(): void {
   globe.windVisible = wantsWind && session.settings.living;
 }
 
+/** What the real Earth is like, once it has been downloaded. */
+let earth: Observed | undefined;
+
 /** Replaces the world with one from a link, a file or the Earth button. */
 async function openWorld(world: World): Promise<void> {
-  if (world.seed === EARTH_SEED && !session.earthM) {
+  if (world.seed === EARTH_SEED && !earth) {
     const reply = await fetch(earthUrl);
-    if (!reply.ok) throw new Error(`Earth's terrain could not be loaded (${reply.status}).`);
-    session.earthM = readEarth(await reply.arrayBuffer(), grid);
+    if (!reply.ok) throw new Error(`The real Earth could not be loaded (${reply.status}).`);
+    earth = readEarth(await reply.arrayBuffer(), grid);
+    session.earthM = earth.elevationM;
   }
   session.open(world);
   dropPin();
@@ -396,7 +401,8 @@ function frame(now: number): void {
   if (change !== 'none') {
     const { settings, elevationM, drawing } = session;
     globe.setTerrain(elevationM, settings.seaLevelM, drawing);
-    scheduler.update({ gridLevel, elevationM, drawing, settings }, change === 'live');
+    const observed = session.world.seed === EARTH_SEED ? earth : undefined;
+    scheduler.update({ gridLevel, elevationM, drawing, settings, ...(observed && { observed }) }, change === 'live');
     change = 'none';
   }
   refreshCursor();

@@ -5,13 +5,14 @@ import { smoothField } from './fields.ts';
 import { RING, type Grid } from './grid.ts';
 import { computeHydrology, drawnHydrology, type Hydrology } from './hydrology.ts';
 import { moistureSteps, type Moisture } from './moisture.ts';
+import { correctRain, matchGrowth, type Calibration, type Observed, type RainRecord } from './observed.ts';
 import { findOcean } from './ocean.ts';
 import { steadyMoisture } from './steady.ts';
 import { finish, type Steps } from './steps.ts';
 import { computeTemperature } from './temperature.ts';
 import { buildLand } from './terrain.ts';
 import { computeWind, type Wind } from './wind.ts';
-import type { World, WorldSettings } from './world.ts';
+import { DEFAULT_SETTINGS, type World, type WorldSettings } from './world.ts';
 
 export interface Climate extends Cover {
   /** Height above sea level, m; negative under water. */
@@ -24,6 +25,8 @@ export interface Climate extends Cover {
   readonly hydrology: Hydrology;
   /** Whether wind and rain responded to the terrain. See WorldSettings. */
   readonly living: boolean;
+  /** Whether it started from what was measured on a real planet. */
+  readonly measured: boolean;
 }
 
 /** Runs every step for a seeded world. Pure: same input, same output. */
@@ -42,18 +45,40 @@ export function simulateClimate(
 /** The full pass: every step on the same grid. */
 export function* climateSteps(
   grid: Grid, elevationM: Float32Array, settings: WorldSettings, drawing = emptyDrawing(grid.cellCount),
+  /** For a real planet, how far off the simulation is there. */
+  calibration?: Calibration,
 ): Steps<Climate> {
-  const ground = readGround(grid, elevationM, settings, drawing.paint);
-  const moisture = settings.living
-    ? yield* moistureSteps(grid, ground.heightM, ground.ocean, ground.temperatureC, ground.wind)
-    : steadyMoisture(grid, ground.temperatureC);
-  return settle(grid, ground, moisture, settings, drawing);
+  const ground = readGround(grid, elevationM, settings, drawing.paint, calibration);
+  const simulated = yield* rainSteps(grid, ground, settings);
+  const moisture = calibration
+    ? { ...simulated, rainfallMm: correctRain(simulated.rainfallMm, calibration.rain) } : simulated;
+  return settle(grid, ground, moisture, settings, drawing, calibration);
 }
 
-/** Rainfall for one world from both passes, which shows where the quick one is off, mm per year. */
-export interface RainRecord {
-  readonly rough: Float32Array;
-  readonly full: Float32Array;
+/** Step 5, on ground that is known. */
+function* rainSteps(grid: Grid, ground: Ground, { living }: WorldSettings): Steps<Moisture> {
+  return living
+    ? yield* moistureSteps(grid, ground.heightM, ground.ocean, ground.temperatureC, ground.wind)
+    : steadyMoisture(grid, ground.temperatureC);
+}
+
+/** Runs the simulation on a real planet as it is, to see how far off it is. */
+export function* calibrationSteps(
+  grid: Grid, coarse: Grid | undefined, observed: Observed, living: boolean,
+): Steps<Calibration> {
+  const settings = { ...DEFAULT_SETTINGS, living }, { elevationM, rainfallMm: full } = observed;
+  const { paint } = emptyDrawing(grid.cellCount);
+  const simulated = readGround(grid, elevationM, settings, paint).temperatureC;
+  const temperatureShiftC = observed.temperatureC.map((t, i) => t - simulated[i]!);
+  const known = { temperatureShiftC };
+  const { rainfallMm: rough } = yield* rainSteps(grid, readGround(grid, elevationM, settings, paint, known), settings);
+  const quick = coarse && living
+    ? Float32Array.from(spreadUp(grid, coarse, (yield* quickAirSteps(grid, coarse, elevationM, settings, paint, known)).rainfallMm))
+    : rough;
+  return {
+    temperatureShiftC, rain: { rough, full }, quickRain: { rough: quick, full }, growth: matchGrowth(observed),
+    waters: { course: observed.course, summerC: observed.summerC },
+  };
 }
 
 export interface Preview {
@@ -73,12 +98,9 @@ export interface Preview {
  */
 export function* previewSteps(
   grid: Grid, coarse: Grid, elevationM: Float32Array, settings: WorldSettings,
-  drawing = emptyDrawing(grid.cellCount), last?: RainRecord,
+  drawing = emptyDrawing(grid.cellCount), last?: RainRecord, calibration?: Calibration,
 ): Steps<Preview> {
-  // Coarse cells are the first cells of the finer grid.
-  const roughPaint = drawing.paint.subarray(0, coarse.cellCount);
-  const rough = readGround(coarse, averageDown(grid, coarse, elevationM), settings, roughPaint);
-  const air = yield* moistureSteps(coarse, rough.heightM, rough.ocean, rough.temperatureC, rough.wind);
+  const air = yield* quickAirSteps(grid, coarse, elevationM, settings, drawing.paint, calibration);
   const roughRainMm = Float32Array.from(spreadUp(grid, coarse, air.rainfallMm));
   const moisture: Moisture = {
     rainfallMm: last ? correctRain(roughRainMm, last) : roughRainMm.slice(),
@@ -86,27 +108,30 @@ export function* previewSteps(
     upliftMmS: Float32Array.from(spreadUp(grid, coarse, air.upliftMmS)),
     budget: air.budget,
   };
-  const climate = settle(grid, readGround(grid, elevationM, settings, drawing.paint), moisture, settings, drawing);
-  return { climate, roughRainMm };
+  const ground = readGround(grid, elevationM, settings, drawing.paint, calibration);
+  return { climate: settle(grid, ground, moisture, settings, drawing, calibration), roughRainMm };
 }
 
-/**
- * Adds back what the quick pass got wrong last time. Where the rain has changed
- * a lot since, the old error says little, so it counts for less. Never negative.
- */
-function correctRain(rough: Float32Array, last: RainRecord): Float32Array {
-  return rough.map((now, i) => {
-    const before = last.rough[i]!, most = Math.max(now, before);
-    return most === 0 ? 0 : now + ((last.full[i]! - before) * Math.min(now, before)) / most;
-  });
+/** Moves air over a coarser copy of the ground. */
+function* quickAirSteps(
+  grid: Grid, coarse: Grid, elevationM: Float32Array, settings: WorldSettings, paint: Uint8Array, known?: Known,
+): Steps<Moisture> {
+  // Coarse cells are the first cells of the finer grid.
+  const { heightM, ocean, temperatureC, wind } =
+    readGround(coarse, averageDown(grid, coarse, elevationM), settings, paint.subarray(0, coarse.cellCount), known);
+  return yield* moistureSteps(coarse, heightM, ocean, temperatureC, wind);
 }
 
 type Ground = Pick<Climate, 'heightM' | 'ocean' | 'temperatureC' | 'wind'>;
+type Known = Pick<Calibration, 'temperatureShiftC'>;
 
 /** Steps 2 to 4, which depend only on terrain and settings. */
-function readGround(grid: Grid, elevationM: Float32Array, settings: WorldSettings, paint: Uint8Array): Ground {
+function readGround(
+  grid: Grid, elevationM: Float32Array, settings: WorldSettings, paint: Uint8Array, known?: Known,
+): Ground {
   const { heightM, ocean } = findShore(grid, elevationM, settings, paint);
   const temperatureC = computeTemperature(grid, heightM, ocean, settings.warmthC, settings.living);
+  if (known) for (let i = 0; i < grid.cellCount; i++) temperatureC[i] = temperatureC[i]! + known.temperatureShiftC[i]!;
   const smoothHeightM = smoothField(grid, heightM.map((h) => Math.max(0, h)), WIND.terrainSmoothingKm);
   return { heightM, ocean, temperatureC, wind: computeWind(grid, smoothHeightM, settings.spin) };
 }
@@ -121,13 +146,15 @@ export function findShore(
 }
 
 /** Steps 6 and 7, once rainfall is known. */
-function settle(grid: Grid, ground: Ground, moisture: Moisture, { living }: WorldSettings, drawing: Drawing): Climate {
-  const { heightM, ocean, temperatureC } = ground;
+function settle(
+  grid: Grid, ground: Ground, moisture: Moisture, { living }: WorldSettings, drawing: Drawing, calibration?: Calibration,
+): Climate {
+  const { heightM, ocean, temperatureC } = ground, growth = calibration?.growth;
   const hydrology = living
-    ? computeHydrology(grid, heightM, ocean, temperatureC, moisture.rainfallMm, drawing)
+    ? computeHydrology(grid, heightM, ocean, temperatureC, moisture.rainfallMm, drawing, calibration?.waters)
     : drawnHydrology(grid, heightM, ocean, drawing);
-  const cover = coverPlanet(ocean, hydrology.lake, temperatureC, moisture.rainfallMm, drawing.paint, living);
-  return { ...ground, ...cover, moisture, hydrology, living };
+  const cover = coverPlanet(ocean, hydrology.lake, temperatureC, moisture.rainfallMm, drawing.paint, living, growth);
+  return { ...ground, ...cover, moisture, hydrology, living, measured: calibration !== undefined };
 }
 
 /** Coarse cells are the first cells of the finer grid; blend in their ring. */

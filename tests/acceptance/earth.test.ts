@@ -12,9 +12,9 @@ import { record } from '../support/record.ts';
 const file = (path: string): Buffer => readFileSync(new URL(`../../${path}`, import.meta.url));
 
 function runEarth(level: number): RegionResult[] {
-  const grid = getGrid(level), data = file('src/earth/elevation.bin');
-  const elevation = readEarth(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, grid);
-  const climate = simulateClimate(grid, elevation, DEFAULT_SETTINGS);
+  const grid = getGrid(level), data = file('src/earth/earth.bin');
+  const { elevationM } = readEarth(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, grid);
+  const climate = simulateClimate(grid, elevationM, DEFAULT_SETTINGS);
   return REGIONS.map((region) => checkRegion(grid, climate, region));
 }
 

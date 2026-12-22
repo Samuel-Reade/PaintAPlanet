@@ -1,4 +1,5 @@
 import { copyDrawing, type Drawing } from '../sim/drawing.ts';
+import type { Observed } from '../sim/observed.ts';
 import type { Climate } from '../sim/simulate.ts';
 import type { WorldSettings } from '../sim/world.ts';
 import type { ClimateReply, ClimateRequest, Quality } from './protocol.ts';
@@ -18,6 +19,8 @@ export interface WorldSnapshot {
   /** Read at the same time. Left out where nothing has been drawn. */
   readonly drawing?: Drawing;
   readonly settings: WorldSettings;
+  /** For the real Earth, what it is like without edits. */
+  readonly observed?: Observed;
 }
 
 export interface SchedulerOptions {
@@ -86,16 +89,15 @@ export class ClimateScheduler {
     this.liveInFlight = live ? id : undefined;
     this.settledId = live ? 0 : id;
     const elevationM = world.elevationM.slice();
-    const { gridLevel, settings } = world;
+    const { gridLevel, settings, observed } = world;
+    const request = { id, gridLevel, elevationM, settings, live, ...(observed && { observed }) };
     this.expectAnswer();
     if (!world.drawing) {
-      this.worker.postMessage({ id, gridLevel, elevationM, settings, live }, [elevationM.buffer]);
+      this.worker.postMessage(request, [elevationM.buffer]);
       return;
     }
     const drawing = copyDrawing(world.drawing);
-    this.worker.postMessage(
-      { id, gridLevel, elevationM, drawing, settings, live }, [elevationM.buffer, drawing.paint.buffer, drawing.buried.buffer],
-    );
+    this.worker.postMessage({ ...request, drawing }, [elevationM.buffer, drawing.paint.buffer, drawing.buried.buffer]);
   }
 
   private receive(reply: ClimateReply): void {

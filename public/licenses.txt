@@ -25,9 +25,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-ETOPO 2022, used for the optional real Earth
+ETOPO 2022, the terrain of the optional real Earth
 ------------------------------------------------------------------
 Released by NOAA into the public domain under CC0 1.0.
 NOAA National Centers for Environmental Information. 2022: ETOPO 2022 15
 Arc-Second Global Relief Model. https://doi.org/10.25921/fd45-gt74.
 Accessed 21 December 2026.
+
+
+RESOLVE Ecoregions 2017, the plant life of the optional real Earth
+------------------------------------------------------------------
+Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Dinerstein, E. et al. 2017: An Ecoregion-Based Approach to Protecting Half the
+Terrestrial Realm. BioScience 67(6). https://doi.org/10.1093/biosci/bix014.
+Changes: averaged over the cells of our grid and simplified to eight biomes.
+
+
+Natural Earth 5.1.2, the lakes and rivers of the optional real Earth
+------------------------------------------------------------------
+In the public domain. https://www.naturalearthdata.com
+
+
+Climate records, for the warmth and rain of the optional real Earth
+------------------------------------------------------------------
+University of Delaware Air Temperature & Precipitation V5.01 (Willmott and
+Matsuura), GPCP Precipitation, NOAA OI SST V2 and NCEP/NCAR Reanalysis 1 data
+provided by the NOAA PSL, Boulder, Colorado, USA, from their website at
+https://psl.noaa.gov. Averages over the years 1981 to 2020 or parts of them.

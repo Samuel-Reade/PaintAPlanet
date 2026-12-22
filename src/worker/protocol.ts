@@ -1,4 +1,5 @@
 import type { Drawing } from '../sim/drawing.ts';
+import type { Observed } from '../sim/observed.ts';
 import type { Climate } from '../sim/simulate.ts';
 import type { WorldSettings } from '../sim/world.ts';
 
@@ -11,6 +12,8 @@ export interface ClimateRequest {
   /** Left out where nothing has been drawn. */
   readonly drawing?: Drawing;
   readonly settings: WorldSettings;
+  /** For the real Earth, what it is like without edits. */
+  readonly observed?: Observed;
   /** True while the visitor is mid-change: only a preview is worth making. */
   readonly live: boolean;
 }

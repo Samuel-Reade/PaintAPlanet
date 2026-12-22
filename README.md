@@ -47,7 +47,12 @@ Better than expected. I picked twelve well-known regions and wrote down whether 
 should be wet or dry before running it on Earth's real terrain. It got 10 of 12. It
 misses the Congo Basin and Bangladesh, which both come out too dry.
 
-Don't read too much into that. It only checks wet or dry, and the actual rain amounts
+So when you load the real Earth, you don't get that raw result. You get Earth as it has
+been measured: its temperature, rain, plant life, lakes and river courses. From there the
+simulation works out what changes when you edit it. Flatten the Andes or warm the planet
+and the difference is added to the real climate.
+
+Don't read too much into the score. It only checks wet or dry, and the actual rain amounts
 are often well off. There are no seasons, monsoons or ocean currents, and anything
 narrower than about 120 km doesn't register. It's a toy with believable weather, not
 a forecast.
@@ -79,6 +84,18 @@ The latest measurements are in [docs/acceptance.md](docs/acceptance.md).
 The code is under the [MIT licence](LICENSE). Three.js is too, and its notice is in
 [licenses.txt](public/licenses.txt).
 
-Earth's terrain comes from NOAA's ETOPO 2022, which is in the public domain (CC0 1.0):
-NOAA National Centers for Environmental Information. 2022: ETOPO 2022 15 Arc-Second
-Global Relief Model. https://doi.org/10.25921/fd45-gt74. Accessed 21 December 2026.
+The real Earth is put together from:
+
+- **Terrain:** NOAA's ETOPO 2022 (CC0 1.0). NOAA National Centers for Environmental
+  Information. 2022: ETOPO 2022 15 Arc-Second Global Relief Model.
+  https://doi.org/10.25921/fd45-gt74. Accessed 21 December 2026.
+- **Plant life:** RESOLVE Ecoregions 2017 (CC BY 4.0), simplified to this planet's biomes.
+  Dinerstein et al. 2017, https://doi.org/10.1093/biosci/bix014
+- **Lakes and rivers:** Natural Earth (public domain).
+- **Rain and temperature on land:** Willmott and Matsuura, University of Delaware.
+- **Rain at sea, sea temperature and sea ice, polar air:** GPCP, NOAA OISST v2 and the
+  NCEP/NCAR Reanalysis. These and the Delaware data were provided by NOAA PSL, Boulder,
+  Colorado, USA, from https://psl.noaa.gov.
+
+It shows what would grow there naturally, so farmland appears as the forest or grassland
+it replaced. [scripts/earth-data.ts](scripts/earth-data.ts) builds it.

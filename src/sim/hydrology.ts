@@ -29,6 +29,17 @@ export interface Hydrology {
   readonly river: Uint8Array;
 }
 
+/** What is known about the water of a real planet. */
+export interface KnownWaters {
+  /**
+   * The neighbour each river runs to, as a slot of the grid's ring; RING or more
+   * where there is none. Followed for as long as it leads downhill.
+   */
+  readonly course?: Uint8Array;
+  /** What warm summers add to the temperature that dries the ground, °C. The yearly mean hides them. */
+  readonly summerC?: Float32Array;
+}
+
 /** mm/yr over 1 km² is 1,000 m³ per year; this converts that to m³/s. */
 const M3S_PER_MM_KM2 = 1000 / (DAYS_PER_YEAR * 86400);
 
@@ -54,7 +65,7 @@ interface Drainage {
  */
 export function computeHydrology(
   grid: Grid, heightM: Float32Array, ocean: Uint8Array, temperatureC: Float32Array, rainfallMm: Float32Array,
-  drawing = emptyDrawing(grid.cellCount),
+  drawing = emptyDrawing(grid.cellCount), nature: KnownWaters = {},
 ): Hydrology {
   const { cellCount, areaKm2 } = grid, { paint } = drawing;
   const reaches = drawnReaches(grid, ocean, drawing), drawn = flowOf(grid, reaches);
@@ -65,7 +76,7 @@ export function computeHydrology(
   const lakeGain = new Float64Array(cellCount); // m³/s from open water, often < 0
   for (let i = 0; i < cellCount; i++) {
     if (ocean[i]) continue;
-    const potential = potentialEvaporation(temperatureC[i]!);
+    const potential = potentialEvaporation(Math.max(0, temperatureC[i]!) + (nature.summerC ? nature.summerC[i]! : 0));
     const rain = rainfallMm[i]!;
     const scale = areaKm2[i]! * M3S_PER_MM_KM2;
     runoff[i] = (rain - actualEvaporation(rain, potential)) * scale + spring[i]!;
@@ -74,12 +85,12 @@ export function computeHydrology(
 
   /** Water level of each cell where rivers may end; NaN elsewhere. */
   const sinkLevel = levelPaintedLakes(grid, heightM, ocean, paint);
-  let drainage = fillAndRoute(grid, heightM, ocean, sinkLevel);
+  let drainage = fillAndRoute(grid, heightM, ocean, sinkLevel, nature.course);
   let basins = findBasins(heightM, drainage, sinkLevel);
   let flow = accumulate(drainage, basins, runoff, lakeGain, sinkLevel);
   for (let pass = 0; pass < HYDROLOGY.maxClosedBasinPasses && flow.starved.length > 0; pass++) {
     for (const basin of flow.starved) shrinkLake(grid, heightM, basins, basin, flow, runoff, lakeGain, sinkLevel);
-    drainage = fillAndRoute(grid, heightM, ocean, sinkLevel);
+    drainage = fillAndRoute(grid, heightM, ocean, sinkLevel, nature.course);
     basins = findBasins(heightM, drainage, sinkLevel);
     flow = accumulate(drainage, basins, runoff, lakeGain, sinkLevel);
   }
@@ -202,7 +213,9 @@ function levelPaintedLakes(grid: Grid, heightM: Float32Array, ocean: Uint8Array,
  * the lowest reachable cell. Each cell is reached along its lowest escape route,
  * so its surface is never below the cell it was reached from.
  */
-function fillAndRoute(grid: Grid, heightM: Float32Array, ocean: Uint8Array, sinkLevel: Float64Array): Drainage {
+function fillAndRoute(
+  grid: Grid, heightM: Float32Array, ocean: Uint8Array, sinkLevel: Float64Array, course?: Uint8Array,
+): Drainage {
   const { cellCount, neighbors } = grid;
   const surfaceM = new Float64Array(cellCount);
   const downstream = new Int32Array(cellCount).fill(-1);
@@ -236,6 +249,11 @@ function fillAndRoute(grid: Grid, heightM: Float32Array, ocean: Uint8Array, sink
   for (let n = 0; n < orderCount; n++) {
     const i = order[n]!;
     if (downstream[i] === -1) continue;
+    const known = course && course[i]! < RING ? neighbors[RING * i + course[i]!]! : -1;
+    if (known >= 0 && surfaceM[known]! < surfaceM[i]!) {
+      downstream[i] = known;
+      continue;
+    }
     let lowest = surfaceM[i]!;
     for (let k = RING * i; k < RING * i + RING; k++) {
       const j = neighbors[k]!;

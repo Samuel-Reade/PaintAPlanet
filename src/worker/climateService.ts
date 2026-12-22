@@ -1,5 +1,6 @@
 import { getGrid } from '../sim/grid.ts';
-import { climateSteps, previewSteps, type RainRecord } from '../sim/simulate.ts';
+import type { Calibration, RainRecord } from '../sim/observed.ts';
+import { calibrationSteps, climateSteps, previewSteps } from '../sim/simulate.ts';
 import type { Steps } from '../sim/steps.ts';
 import type { ClimateReply, ClimateRequest } from './protocol.ts';
 
@@ -22,7 +23,9 @@ export function createClimateService(
   let waiting: ClimateRequest | undefined;
   let working = false;
   /** Rain from the last world that got both passes, so that previews start from it. */
-  let last: (RainRecord & { readonly gridLevel: number }) | undefined;
+  let last: (RainRecord & { readonly gridLevel: number; readonly isReal: boolean }) | undefined;
+  /** There is only one real planet, so this depends on nothing but the grid and the kind of climate. */
+  const calibrations = new Map<string, Calibration>();
 
   const isStale = (request: ClimateRequest): boolean =>
     waiting !== undefined && !(request.live && waiting.live);
@@ -41,23 +44,32 @@ export function createClimateService(
   }
 
   async function answer(request: ClimateRequest): Promise<void> {
-    const { id, gridLevel, elevationM, drawing, settings, live } = request;
-    const grid = getGrid(gridLevel);
+    const { id, gridLevel, elevationM, drawing, settings, observed, live } = request;
+    const grid = getGrid(gridLevel), isReal = observed !== undefined;
+    const key = `${gridLevel} ${settings.living}`;
+    let calibration = isReal ? calibrations.get(key) : undefined;
+    if (isReal && !calibration) {
+      calibration = await run(request, calibrationSteps(grid, getGrid(gridLevel - 1), observed, settings.living));
+      if (!calibration) return;
+      calibrations.set(key, calibration);
+    }
     if (!settings.living) {
       // Without moving air the full pass is quick enough to be its own preview.
-      const climate = await run(request, climateSteps(grid, elevationM, settings, drawing));
+      const climate = await run(request, climateSteps(grid, elevationM, settings, drawing, calibration));
       if (climate) post({ id, quality: live ? 'preview' : 'full', climate });
       return;
     }
-    const baseline = last?.gridLevel === gridLevel ? last : undefined;
-    const preview = await run(request, previewSteps(grid, getGrid(gridLevel - 1), elevationM, settings, drawing, baseline));
+    const baseline = last?.gridLevel === gridLevel && last.isReal === isReal ? last : calibration?.quickRain;
+    const preview = await run(request, previewSteps(
+      grid, getGrid(gridLevel - 1), elevationM, settings, drawing, baseline, calibration,
+    ));
     if (!preview) return;
     post({ id, quality: 'preview', climate: preview.climate });
     if (live) return;
-    const full = await run(request, climateSteps(grid, elevationM, settings, drawing));
+    const full = await run(request, climateSteps(grid, elevationM, settings, drawing, calibration));
     if (!full) return;
     // Posting gives the arrays away, so keep a copy.
-    last = { gridLevel, rough: preview.roughRainMm, full: full.moisture.rainfallMm.slice() };
+    last = { gridLevel, isReal, rough: preview.roughRainMm, full: full.moisture.rainfallMm.slice() };
     post({ id, quality: 'full', climate: full });
   }
 
