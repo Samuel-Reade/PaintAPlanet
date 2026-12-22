@@ -1,6 +1,5 @@
 import { BIOME, type Biome } from '../sim/biomes.ts';
 import { BRUSH, PLANET_RADIUS_KM, RIVER } from '../sim/constants.ts';
-import { courseSteps } from '../sim/course.ts';
 import { decodeDirection, DIRECTION_STEPS } from '../sim/direction.ts';
 import { draws, OCEAN_SEED, SETTING_LIMITS, type Stroke, type Tool, type World } from '../sim/world.ts';
 import { BitReader, BitWriter, fold, unfold } from './bits.ts';
@@ -42,10 +41,8 @@ const OLD_MIN_RADIUS = 10;
 /** The biome tool paints any of these. Ocean belongs to the water tool. */
 const PAINTS: ReadonlySet<number> = new Set(Object.values(BIOME).filter((biome) => biome !== BIOME.ocean));
 const CHECKSUM_BYTES = 2;
-/** Distance between the cells of the full grid, km. Building that grid here would be slow on a phone. */
-const FINEST_SPACING_KM = 120;
-/** Finding one cell along a river, in the units of MAX_WORK. */
-const RIVER_STEP_WORK = 20;
+/** One step along a river, in the units of MAX_WORK. Each becomes part of the picture, which costs more than its bed. */
+const RIVER_STEP_WORK = 800;
 
 /** Why some data is not a world, in words a visitor can read. */
 export class WorldFormatError extends Error {}
@@ -160,11 +157,7 @@ export function brushWork({ tool, radius, points }: Stroke): number {
     dabs += step / spacing;
     from = to;
   }
-  if (tool === 'river') {
-    // Each new cell cuts the bed again from its source, up to its longest length.
-    const steps = points.length / 2 + courseSteps(FINEST_SPACING_KM, angle);
-    return steps * RIVER_STEP_WORK + 3 * Math.min(steps, RIVER.maxCells) ** 2;
-  }
+  if (tool === 'river') return (points.length / 2 + (angle * PLANET_RADIUS_KM) / RIVER.stepKm) * RIVER_STEP_WORK;
   // Drawing also works on the shallows around the brush.
   const reach = draws(tool) ? radius + BRUSH.shelfKm / BRUSH.radiusStepKm : radius;
   return dabs * reach ** 2;

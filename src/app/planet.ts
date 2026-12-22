@@ -4,6 +4,7 @@ import earthUrl from '../earth/elevation.bin?url';
 import { DetailGovernor, DETAILS } from '../render/detail.ts';
 import { Globe } from '../render/globe.ts';
 import { biomeStyle, LAYERS, OPENING_LAYER, readLayer } from '../render/palette.ts';
+import { riverPenKm } from '../render/rivers.ts';
 import { graphics } from '../render/support.ts';
 import { encodeWorld, WorldFormatError } from '../share/codec.ts';
 import { linkTo, worldInFile, worldInFragment } from '../share/link.ts';
@@ -41,7 +42,7 @@ const PICTURE_PATIENCE_MS = 5000;
 const BIOME_HINT = 'Now pick a biome and drag it over your land. Stay in one spot to raise mountains.';
 /** Shown when a drag did nothing, because there was only sea. */
 const NEEDS_LAND_HINT = {
-  river: 'Rivers need land. Draw some first, then drag from the source down to the sea.',
+  river: 'Rivers need land. Draw some first, then drag a line across it.',
   lake: 'Lakes need land around them. Draw some land first.',
 } as const;
 const TAP_HINT = `${window.matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} any place to see why it looks that way.`;
@@ -234,9 +235,9 @@ new Lab({
 let cursor: { x: number; y: number } | 'center' | null = null;
 
 function refreshCursor(): void {
-  const at = cursor === null ? null : cursor === 'center' ? globe.orbit.center : globe.pick(cursor.x, cursor.y);
+  const at = cursor === null ? null : cursor === 'center' ? globe.orbit.center : globe.pick(cursor.x, cursor.y, riverLift);
   const { brush } = bench;
-  globe.setCursor(at, brush.radius * BRUSH.radiusStepKm, cursorColor(brush));
+  globe.setCursor(at, brush.tool === 'river' ? riverPenKm(brush.strength) : brush.radius * BRUSH.radiusStepKm, cursorColor(brush));
   // Without a pointer on the planet, read the place that was asked about.
   const cell = at ? nearestCell(grid, ...at) : pin?.cell;
   if (climate && cell !== undefined) {
@@ -256,15 +257,24 @@ function cursorColor({ tool, biome }: Brush): number {
   return biomeStyle(biome!).color.reduce<number>((sum, part) => sum * 256 + Math.round(part + (255 - part) * 0.25), 0);
 }
 
+/**
+ * Height of the river being drawn, planet radii. It cuts through any mountain in
+ * its way, so the pointer has to aim at its bed and not at the mountain. Infinity
+ * for one that has touched the sea: it may be followed upstream, where the ground rises.
+ */
+let riverLift: number | undefined;
+
 let strokesDone = 0, hasTurned = false, hasAsked = false;
 
 function beginStroke(): void {
   session.beginStroke(bench.brush);
+  riverLift = undefined;
 }
 
 function finishStroke(): void {
   const { tool, biome } = bench.brush;
   const hasWorked = session.endStroke();
+  riverLift = undefined;
   settle();
   if (!hasWorked) {
     if (tool === 'river') bench.hint(NEEDS_LAND_HINT.river);
@@ -278,9 +288,16 @@ function finishStroke(): void {
 }
 
 function moveStroke(x: number, y: number): boolean {
-  const at = globe.pick(x, y);
-  if (!at) session.liftBrush();
-  else if (session.moveBrush(...at)) {
+  const at = globe.pick(x, y, riverLift);
+  if (!at) {
+    session.liftBrush();
+    riverLift = undefined;
+  } else if (session.moveBrush(...at)) {
+    if (bench.brush.tool === 'river') {
+      const lift = globe.liftAt(at);
+      if (lift <= 0) riverLift = Infinity;
+      else if (riverLift !== Infinity) riverLift = Math.min(riverLift ?? lift, lift);
+    }
     sculpted();
     return true;
   }
@@ -315,6 +332,7 @@ const gestures = new Gestures({
   strokeEnd: finishStroke,
   strokeCancel: () => {
     session.cancelStroke();
+    riverLift = undefined;
     settle();
   },
   turn: (dx, dy) => {
@@ -378,7 +396,7 @@ function frame(now: number): void {
   keyboard.tick(now, seconds);
   if (change !== 'none') {
     const { settings, elevationM, drawing } = session;
-    globe.setTerrain(elevationM, settings.seaLevelM, drawing.paint);
+    globe.setTerrain(elevationM, settings.seaLevelM, drawing);
     scheduler.update({ gridLevel, elevationM, drawing, settings }, change === 'live');
     change = 'none';
   }

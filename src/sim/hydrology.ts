@@ -1,7 +1,8 @@
 import { BIOME } from './biomes.ts';
 import { BIOME_LIMITS, DAYS_PER_YEAR, HYDROLOGY } from './constants.ts';
 import { CellQueue } from './cellQueue.ts';
-import { emptyDrawing, isLandPaint, springFlow } from './drawing.ts';
+import { findReaches, type Reach } from './course.ts';
+import { drawnFlow, emptyDrawing, isLandPaint, type Drawing } from './drawing.ts';
 import { RING, type Grid } from './grid.ts';
 import { actualEvaporation, potentialEvaporation } from './waterBalance.ts';
 
@@ -24,7 +25,7 @@ export interface Hydrology {
   readonly dischargeM3S: Float32Array;
   /** One of the LAKE values per cell. */
   readonly lake: Uint8Array;
-  /** 1 where a river is large enough to draw. Ice caps hide theirs. */
+  /** 1 where a river is large enough to draw, or drawn by hand. Ice caps hide those that are not. */
   readonly river: Uint8Array;
 }
 
@@ -47,15 +48,19 @@ interface Drainage {
  * supports and become the end of the line. Closing one basin can starve the
  * next, so this repeats until nothing changes.
  *
- * What the visitor drew comes first. Springs add water, painted lakes take in
- * whatever reaches them, and painted land stays dry: a hollow there lets its
- * water through without showing a lake.
+ * What the visitor drew comes first. Drawn rivers bring water of their own,
+ * painted lakes take in whatever reaches them, and painted land and river beds
+ * never flood: a hollow there lets its water through without showing a lake.
  */
 export function computeHydrology(
   grid: Grid, heightM: Float32Array, ocean: Uint8Array, temperatureC: Float32Array, rainfallMm: Float32Array,
-  { paint, spring } = emptyDrawing(grid.cellCount),
+  drawing = emptyDrawing(grid.cellCount),
 ): Hydrology {
-  const { cellCount, areaKm2 } = grid;
+  const { cellCount, areaKm2 } = grid, { paint } = drawing;
+  const reaches = drawnReaches(grid, ocean, drawing), drawn = flowOf(grid, reaches);
+  const spring = new Float32Array(cellCount);
+  for (const { cells, strength } of reaches) spring[cells[0]!] = Math.max(spring[cells[0]!]!, drawnFlow(strength));
+  const staysDry = (i: number): boolean => isLandPaint(paint[i]!) || drawn[i]! > 0;
   const runoff = new Float64Array(cellCount); // m³/s from ground
   const lakeGain = new Float64Array(cellCount); // m³/s from open water, often < 0
   for (let i = 0; i < cellCount; i++) {
@@ -63,9 +68,8 @@ export function computeHydrology(
     const potential = potentialEvaporation(temperatureC[i]!);
     const rain = rainfallMm[i]!;
     const scale = areaKm2[i]! * M3S_PER_MM_KM2;
-    const given = springFlow(spring[i]!);
-    runoff[i] = (rain - actualEvaporation(rain, potential)) * scale + given;
-    lakeGain[i] = isLandPaint(paint[i]!) ? runoff[i]! : (rain - potential) * scale + given;
+    runoff[i] = (rain - actualEvaporation(rain, potential)) * scale + spring[i]!;
+    lakeGain[i] = staysDry(i) ? runoff[i]! : (rain - potential) * scale + spring[i]!;
   }
 
   /** Water level of each cell where rivers may end; NaN elsewhere. */
@@ -85,9 +89,9 @@ export function computeHydrology(
   const dischargeM3S = new Float32Array(cellCount);
   for (let i = 0; i < cellCount; i++) {
     if (ocean[i]) continue;
-    dischargeM3S[i] = Math.max(0, flow.discharge[i]!);
+    dischargeM3S[i] = Math.max(0, flow.discharge[i]!, drawn[i]!);
     if (paint[i] === BIOME.lake) lake[i] = LAKE.closed;
-    else if (isLandPaint(paint[i]!)) lake[i] = LAKE.none;
+    else if (staysDry(i)) lake[i] = LAKE.none;
     else if (!Number.isNaN(sinkLevel[i]!)) {
       const pools = lakeGain[i]! + flow.discharge[i]! - runoff[i]! > 0 || dischargeM3S[i]! >= HYDROLOGY.riverThresholdM3S;
       lake[i] = pools ? LAKE.closed : LAKE.pan;
@@ -100,10 +104,72 @@ export function computeHydrology(
   for (let i = 0; i < cellCount; i++) {
     if (ocean[i] || lake[i] !== LAKE.none) continue;
     const isIce = isLandPaint(paint[i]!) ? paint[i] === BIOME.ice : temperatureC[i]! < BIOME_LIMITS.iceBelowC;
-    if (isIce) continue;
-    if (dischargeM3S[i]! >= HYDROLOGY.riverThresholdM3S) river[i] = 1;
+    if (drawn[i] || (!isIce && dischargeM3S[i]! >= HYDROLOGY.riverThresholdM3S)) river[i] = 1;
   }
   return { surfaceM: drainage.surfaceM, downstream: drainage.downstream, dischargeM3S, lake, river };
+}
+
+/**
+ * Step 6 for a climate that does not respond: rain feeds what grows, and the
+ * only water on land is what the visitor drew. A drawn river runs along its
+ * line, and stops where the line stops.
+ */
+export function drawnHydrology(grid: Grid, heightM: Float32Array, ocean: Uint8Array, drawing: Drawing): Hydrology {
+  const { cellCount } = grid, { paint } = drawing;
+  const level = levelPaintedLakes(grid, heightM, ocean, paint);
+  const reaches = drawnReaches(grid, ocean, drawing), dischargeM3S = flowOf(grid, reaches);
+  const river = Uint8Array.from(dischargeM3S, (flow) => Number(flow > 0));
+  const downstream = new Int32Array(cellCount).fill(-1), routed = new Uint8Array(cellCount);
+  for (const { places, cells, into, strength } of reaches) {
+    // From the lower end up, so that a line that crosses itself or another still drains one way.
+    let next = into >= 0 ? into : waterBeside(grid, ocean, paint, cells.at(-1)!, places.slice(-3));
+    if (next >= 0 && !ocean[next]) fillLake(grid, paint, dischargeM3S, next, drawnFlow(strength));
+    for (let n = cells.length - 1; n >= 0; n--) {
+      const cell = cells[n]!;
+      if (cell === next) continue;
+      if (!routed[cell]) downstream[cell] = next;
+      routed[cell] = 1;
+      next = cell;
+    }
+  }
+  return {
+    surfaceM: level.map((water, i) => (ocean[i] ? 0 : Number.isNaN(water) ? heightM[i]! : water)),
+    downstream, dischargeM3S, river,
+    lake: Uint8Array.from(level, (water) => (Number.isNaN(water) ? LAKE.none : LAKE.closed)),
+  };
+}
+
+/** Passes the water of a river on to all of the drawn lake it runs into. */
+function fillLake(grid: Grid, paint: Uint8Array, dischargeM3S: Float32Array, start: number, flow: number): void {
+  const cells = [start];
+  for (const i of cells) {
+    if (paint[i] !== BIOME.lake || dischargeM3S[i]! >= flow) continue;
+    dischargeM3S[i] = flow;
+    for (let k = RING * i; k < RING * i + RING; k++) if (grid.neighbors[k]! >= 0) cells.push(grid.neighbors[k]!);
+  }
+}
+
+function drawnReaches(grid: Grid, ocean: Uint8Array, drawing: Drawing): Reach[] {
+  return findReaches(grid, drawing, (cell) => ocean[cell] === 1 || drawing.paint[cell] === BIOME.lake);
+}
+
+/** Water that drawn rivers carry through each cell, m³/s. */
+function flowOf(grid: Grid, reaches: readonly Reach[]): Float32Array {
+  const flow = new Float32Array(grid.cellCount);
+  for (const { cells, strength } of reaches) for (const cell of cells) flow[cell] = Math.max(flow[cell]!, drawnFlow(strength));
+  return flow;
+}
+
+/** The sea or drawn lake nearest to a river that ends in the cell beside it, which it runs into, or -1. */
+function waterBeside(grid: Grid, ocean: Uint8Array, paint: Uint8Array, cell: number, end: readonly number[]): number {
+  let nearest = -1, closest = -Infinity;
+  for (let k = RING * cell; k < RING * cell + RING; k++) {
+    const j = grid.neighbors[k]!;
+    if (j < 0 || !(ocean[j] || paint[j] === BIOME.lake)) continue;
+    const closeness = grid.centers[3 * j]! * end[0]! + grid.centers[3 * j + 1]! * end[1]! + grid.centers[3 * j + 2]! * end[2]!;
+    if (closeness > closest) [nearest, closest] = [j, closeness];
+  }
+  return nearest;
 }
 
 /**

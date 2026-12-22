@@ -95,17 +95,23 @@ export const BRUSH = {
   shelfDepthM: 2400,
 } as const;
 
-/** Rivers drawn by hand. The brush cuts a bed and puts a spring at its upper end. */
+/** Rivers drawn by hand. */
 export const RIVER = {
   /** Each cell of the bed lies at least this much below the one before, m (tuned). */
   fallM: 2,
   /** Beds stay above the sea by this much, m. */
   lowestBedM: 1,
-  /** Water from a spring, m³/s: a base amount plus so much per unit of strength (tuned). */
-  springM3S: 2500,
-  springPerStrength: 1500,
-  /** Longest bed in cells. That is more than once around the planet. */
-  maxCells: 400,
+  /** Valley sides rise no faster than this, m per km, or a river would vanish in a gorge (tuned). */
+  valleyRise: 12,
+  /**
+   * Water in a drawn river, m³/s, times its strength squared (tuned). So the
+   * widest carries 250,000 (obs: the Amazon carries about 209,000).
+   */
+  drawnM3S: 2500,
+  /** Distance between the places that make up a drawn river, km. */
+  stepKm: 20,
+  /** Passes that even out the shaking of a hand. They cut corners by about 40 km at most (tuned). */
+  smoothing: 14,
 } as const;
 
 export const OCEAN = {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { BIOME } from '../../src/sim/biomes.ts';
-import { BLANK, choose, openPlanet, readState, settled } from './planet.ts';
+import { BLANK, choose, frameDrawn, openPlanet, readState, settled } from './planet.ts';
 
 type Spot = readonly [x: number, y: number];
 
@@ -153,14 +153,90 @@ test('nothing changes colour away from the brush, during a drag or after it', as
   expect([during.far, after.far]).toEqual([0, 0]);
 });
 
+/** Whether the picture shows river blue at some places on the screen. */
+async function isBlue(page: Page, spots: readonly Spot[]): Promise<boolean[]> {
+  const picture = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ([data, places]) => {
+    const bytes = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(image.width, image.height), pen = canvas.getContext('2d')!;
+    pen.drawImage(image, 0, 0);
+    return places.map(([x, y]) => {
+      const [red, , blue] = pen.getImageData(x, y, 1, 1).data;
+      return blue! > 180 && blue! - red! > 60;
+    });
+  }, [picture, spots] as const);
+}
+
+test('land that was just drawn has no rivers or lakes of its own', async ({ page }) => {
+  await openPlanet(page, BLANK);
+  await drawIsland(page);
+  const water = () => page.evaluate(() => {
+    const { river, lake } = window.planet.climate!.hydrology;
+    return river.filter((is) => is > 0).length + lake.filter((is) => is > 0).length;
+  });
+  expect(await water()).toBe(0);
+  await page.locator('#living').click();
+  await settled(page);
+  expect(await water()).toBeGreaterThan(20);
+});
+
+test('a river appears under the pointer while it is drawn, and stays exactly there', async ({ page }) => {
+  await openPlanet(page, BLANK);
+  await drawIsland(page);
+  await choose(page, 'river');
+  await page.locator('#size').fill('45');
+  const line: Spot[] = Array.from({ length: 31 }, (_, n) => [590 + 4 * n, 325 + Math.round(22 * Math.sin(n / 5))]);
+  const spots = [6, 12, 18, 24].map((n) => line[n]!);
+  expect(await isBlue(page, spots)).toEqual(spots.map(() => false));
+  await page.mouse.move(...line[0]!);
+  await page.mouse.down();
+  for (const spot of line) await page.mouse.move(...spot);
+  await frameDrawn(page);
+  expect(await isBlue(page, spots)).toEqual(spots.map(() => true));
+  await page.mouse.up();
+  await settled(page);
+  expect(await isBlue(page, [...spots, [650, 385]])).toEqual([...spots.map(() => true), false]);
+  await page.locator('#undo').click();
+  await settled(page);
+  expect(await isBlue(page, spots)).toEqual(spots.map(() => false));
+});
+
+test('a river drawn across the highest mountains does not jump about', async ({ page }) => {
+  await openPlanet(page, BLANK);
+  await drawIsland(page);
+  await choose(page, 'raise');
+  await page.locator('#strength').fill('10');
+  for (let n = 0; n < 2; n++) await drag(page, [[640, 270], [642, 380]]);
+  expect((await under(page, [641, 325])).height).toBeGreaterThan(6000);
+  await choose(page, 'river');
+  await page.mouse.move(580, 325);
+  await page.mouse.down();
+  // Slowly, so that the mountain sinks under the pointer as the river cuts through.
+  for (let x = 582; x <= 700; x += 2) {
+    await page.mouse.move(x, 325);
+    await frameDrawn(page);
+  }
+  await page.mouse.up();
+  await settled(page);
+  const line = await page.evaluate(() => {
+    const { globe, session } = window.planet, { points } = session.drawing.rivers.at(-1)!;
+    return Array.from({ length: points.length / 3 }, (_, n) => globe.locate([points[3 * n]!, points[3 * n + 1]!, points[3 * n + 2]!]));
+  });
+  expect(line.length).toBeGreaterThan(20);
+  for (let n = 1; n < line.length; n++) expect(line[n]!.x).toBeGreaterThan(line[n - 1]!.x);
+  for (const { y } of line) expect(Math.abs(y - 325)).toBeLessThan(4);
+});
+
 test('a river runs where it is drawn, and lakes and rivers ask for land first', async ({ page }) => {
   await openPlanet(page, BLANK);
   await choose(page, 'river');
-  await expect(page.locator('#size')).toBeDisabled();
+  // Its size is how wide it is. There is nothing else to set.
+  await expect(page.locator('#strength')).toBeDisabled();
   await drag(page, [[600, 300], [680, 340]]);
   await expect(page.locator('#hint')).toContainText('Rivers need land.');
   await page.locator('#biomes label', { hasText: 'Lake' }).click();
-  await expect(page.locator('#size')).toBeEnabled();
+  await expect(page.locator('#strength')).toBeEnabled();
   await drag(page, [[600, 300], [680, 340]]);
   await expect(page.locator('#hint')).toContainText('Lakes need land');
   expect((await readState(page)).strokes).toBe(0);

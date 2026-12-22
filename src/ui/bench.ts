@@ -29,7 +29,7 @@ export interface BenchActions {
 /** In the order of the tray, and of the number keys. */
 const TOOLS: readonly Tool[] = ['land', 'water', 'river', 'raise', 'lower', 'smooth'];
 /** Under the living climate switch: what turning it on or off means. */
-const LIVING_NOTE = { on: 'Mountains change the rain, even far away.', off: 'Your edits change nothing far away.' } as const;
+const LIVING_NOTE = { on: 'Mountains change the rain, even far away.', off: 'Rivers and lakes are only where you draw them.' } as const;
 
 /** The controls around the planet. Holds the brush; everything else is told. */
 export class Bench {
@@ -93,9 +93,12 @@ export class Bench {
 
   get brush(): Brush {
     const { value, dataset } = document.querySelector<HTMLInputElement>('#brush input[name="tool"]:checked')!;
-    const tool = value as Tool, strength = Number(this.strength.value);
-    // Rivers are one cell wide, and the strength sets how much water they carry.
-    const radius = tool === 'river' ? BRUSH.minRadius : Number(this.size.value);
+    const tool = value as Tool, radius = Number(this.size.value), strength = Number(this.strength.value);
+    // A river is a line. Its size is how much water it carries, which a stroke keeps as its strength.
+    if (tool === 'river') {
+      const share = (radius - BRUSH.minRadius) / (BRUSH.maxRadius - BRUSH.minRadius);
+      return { tool, radius: BRUSH.minRadius, strength: 1 + Math.round(share * (BRUSH.maxStrength - 1)) };
+    }
     return tool === 'biome' ? { tool, biome: Number(dataset.biome) as Biome, radius, strength } : { tool, radius, strength };
   }
 
@@ -174,13 +177,13 @@ export class Bench {
     this.actions.brushChanged();
   }
 
-  /** Keeps the key and the size slider in line with the tool. */
+  /** Keeps the key and the strength slider in line with the tool. */
   private markChoice(): void {
     const { tool, biome } = this.brush, chosen = tool === 'water' ? BIOME.ocean : biome;
     for (const button of find('legend').querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.biome === String(chosen)));
     }
-    this.size.disabled = tool === 'river';
+    this.strength.disabled = tool === 'river';
   }
 
   private shortcut(event: KeyboardEvent): void {

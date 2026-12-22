@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { HYDROLOGY } from '../sim/constants.ts';
-import { RING, ringSize, type Grid } from '../sim/grid.ts';
+import { HYDROLOGY, PLANET_RADIUS_KM, RIVER } from '../sim/constants.ts';
+import type { Reach } from '../sim/course.ts';
+import { drawnFlow } from '../sim/drawing.ts';
+import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 import { LOOKUP, type CellTextures } from './cellTextures.ts';
@@ -20,6 +22,12 @@ const SPRING_WIDTH = 0.25;
 const MOUTH = { width: 1.7, reach: 0.005 } as const;
 /** How much a bend swings out between two borders. */
 const SWING = 0.45;
+/** A drawn river gets closer to its full width by this share at every step. */
+const WIDENING = 0.08;
+/** Steps before its mouth over which a drawn river opens. */
+const OPENING_STEPS = 4;
+/** Ripples are spaced by the cells of the full grid, km, so a drawn river looks alike on every grid. */
+const RIPPLE_KM = 120;
 
 type Vector = readonly [number, number, number];
 
@@ -30,12 +38,20 @@ interface Crossing {
   readonly ahead: Vector;
 }
 
+/** Rivers drawn by hand, as smooth ribbons that follow their lines and lie on the terrain. */
+export function drawnGeometry(grid: Grid, { hydrology }: Climate, drawn: readonly Reach[]): THREE.BufferGeometry {
+  const ribbons = new Ribbons(grid);
+  drawn.forEach((reach, n) => ribbons.reach(reach, hydrology.dischargeM3S, cellNoise(n, 24)));
+  return ribbons.build();
+}
+
 /**
- * Rivers as smooth ribbons that lie on the terrain. Inside every cell a curve
- * runs from each border the water enters by to the one it leaves by. Tributaries
- * share that last point, so they flow together instead of meeting at a corner.
+ * Rivers the simulation finds, as the same kind of ribbons. Only their cells are
+ * known. Inside every cell a curve runs from each border the water enters by to
+ * the one it leaves by. Tributaries share that last point, so they flow together
+ * instead of meeting at a corner. Where a drawn river runs, others join its line.
  */
-export function riverGeometry(grid: Grid, climate: Climate): THREE.BufferGeometry {
+export function riverGeometry(grid: Grid, climate: Climate, drawn: readonly Reach[] = []): THREE.BufferGeometry {
   const { ocean, hydrology } = climate, { river, downstream, dischargeM3S, lake } = hydrology;
   const holdsWater = (cell: number): boolean =>
     ocean[cell] === 1 || lake[cell] === LAKE.open || lake[cell] === LAKE.closed;
@@ -48,28 +64,60 @@ export function riverGeometry(grid: Grid, climate: Climate): THREE.BufferGeometr
   };
   const steps = stepsToMouth(grid, climate, holdsWater);
 
+  /** The drawn places in each cell, with the direction of the water. */
+  const line = new Map<number, Crossing[]>();
+  for (const reach of drawn) {
+    reach.cells.forEach((cell, n) => {
+      const places = line.get(cell);
+      if (places) places.push(placeOn(reach, n));
+      else line.set(cell, [placeOn(reach, n)]);
+    });
+  }
+  const onLine = (cell: number, { at }: Crossing): Crossing => line.get(cell)!.reduce((best, place) => (
+    dot(place.at, at) > dot(best.at, at) ? place : best
+  ));
+  const ends = new Set(drawn.filter(({ into }) => into < 0).map(({ cells }) => cells.at(-1)!));
+
   for (let i = 0; i < grid.cellCount; i++) {
-    const next = downstream[i]!;
-    if (!river[i] || next < 0) continue;
-    const out = crossing(i), width = widthOf(dischargeM3S[i]!), isMouth = holdsWater(next);
-    let entries = 0;
+    const next = downstream[i]!, isDrawn = line.has(i);
+    if (!river[i] || (next < 0 && !isDrawn)) continue;
+    const entries: number[] = [];
     for (let k = RING * i; k < RING * i + RING; k++) {
       const j = grid.neighbors[k]!;
       if (j < 0 || downstream[j] !== i) continue;
       // A lake that spills over feeds a river too.
       const spills = lake[j] === LAKE.open && dischargeM3S[j]! >= HYDROLOGY.riverThresholdM3S;
-      if (!river[j] && !spills) continue;
-      ribbons.curve(i, crossing(j), out, widthOf(dischargeM3S[j]!), width, isMouth, steps[i]!);
-      entries++;
+      if (river[j] || spills) entries.push(j);
     }
-    if (entries === 0) ribbons.curve(i, springIn(grid, i, out), out, SPRING_WIDTH * width, width, isMouth, steps[i]!);
+    const width = widthOf(dischargeM3S[i]!), isMouth = next >= 0 && holdsWater(next);
+    if (isDrawn) {
+      // The line itself is there already. Only show what joins it, and where water leaves it.
+      for (const j of entries) {
+        if (line.has(j)) continue;
+        const from = crossing(j), joining = widthOf(dischargeM3S[j]!);
+        ribbons.curve(i, from, onLine(i, from), joining, joining, false, steps[i]!);
+      }
+      if (next < 0 || line.has(next) || !(isMouth ? ends.has(i) : river[next])) continue;
+      ribbons.curve(i, onLine(i, crossing(i)), crossing(i), width, width, isMouth, steps[i]!);
+      if (isMouth) ribbons.mouth(next, crossing(i), width, steps[i]!);
+      continue;
+    }
+    const out = crossing(i);
+    for (const j of entries) ribbons.curve(i, crossing(j), out, widthOf(dischargeM3S[j]!), width, isMouth, steps[i]!);
+    if (entries.length === 0) ribbons.curve(i, springIn(grid, i, out), out, SPRING_WIDTH * width, width, isMouth, steps[i]!);
     if (isMouth) ribbons.mouth(next, out, width, steps[i]!);
   }
   return ribbons.build();
 }
 
+/** Width of a river, planet radii. */
 function widthOf(dischargeM3S: number): number {
   return WIDTH.least + WIDTH.perRootFlow * Math.sqrt(dischargeM3S);
+}
+
+/** Radius of the outline around the pointer while drawing a river, which fits around its water, km. */
+export function riverPenKm(strength: number): number {
+  return (widthOf(drawnFlow(strength)) / 2 + 0.006) * PLANET_RADIUS_KM;
 }
 
 /** Cells from each river cell to the end of its river, so that glints can travel along it without a jump. */
@@ -113,6 +161,12 @@ function springIn(grid: Grid, cell: number, { at }: Crossing): Crossing {
   return { at: center, ahead: unit([toward[0] + lean * side[0], toward[1] + lean * side[1], toward[2] + lean * side[2]]) };
 }
 
+/** One place on a drawn river, and which way it points there. */
+function placeOn({ places, cells }: Reach, n: number): Crossing {
+  const place = (m: number): Vector => [places[3 * m]!, places[3 * m + 1]!, places[3 * m + 2]!];
+  return { at: unit(place(n)), ahead: unit(minus(place(Math.min(cells.length - 1, n + 1)), place(Math.max(0, n - 1)))) };
+}
+
 class Ribbons {
   private readonly grid: Grid;
   private readonly points: number[] = [];
@@ -124,6 +178,28 @@ class Ribbons {
 
   constructor(grid: Grid) {
     this.grid = grid;
+  }
+
+  /** A drawn river along its line. */
+  reach(reach: Reach, dischargeM3S: Float32Array, phase: number): void {
+    const { cells, into } = reach, last = cells.length - 1, flow = drawnFlow(reach.strength);
+    const along = (n: number): number => -phase - (n * RIVER.stepKm) / RIPPLE_KM;
+    let width = widthOf(flow) * (reach.fromWater ? 1 : SPRING_WIDTH);
+    cells.forEach((cell, n) => {
+      const { at, ahead } = placeOn(reach, n);
+      width += WIDENING * (widthOf(Math.max(flow, dischargeM3S[cell]!)) - width);
+      const opening = into >= 0 ? 1 + (MOUTH.width - 1) * Math.max(0, 1 - (last - n) / OPENING_STEPS) ** 2 : 1;
+      this.station(cell, at, ahead, width * opening, along(n), 1, n > 0, true);
+    });
+    const end = placeOn(reach, last);
+    if (into >= 0) {
+      this.mouth(into, end, width, along(last));
+      return;
+    }
+    // A round end where the line stops on land.
+    for (const [share, size] of [[0.2, 0.92], [0.36, 0.7], [0.46, 0.4], [0.5, 0.05]] as const) {
+      this.station(cells[last]!, unit(plus(end.at, end.ahead, width * share)), end.ahead, width * size, along(last), 1, true, true);
+    }
   }
 
   /** One river's way through a cell. */
@@ -160,16 +236,18 @@ class Ribbons {
     return geometry;
   }
 
-  /** The left and right edge at one place, joined to the station before it. */
-  private station(cell: number, at: Vector, ahead: Vector, width: number, along: number, bank: number, joins: boolean): void {
+  /** The left and right edge at one place, joined to the station before it. Wide rivers may reach into cells next door. */
+  private station(
+    cell: number, at: Vector, ahead: Vector, width: number, along: number, bank: number, joins: boolean, isWide = false,
+  ): void {
     const side = unit(cross(at, ahead));
     const first = this.points.length / 3;
     for (const hand of [1, -1]) {
       const place = plus(at, side, (hand * width) / 2);
-      this.points.push(...place);
+      this.points.push(place[0], place[1], place[2]);
       this.banks.push(hand * bank * side[0], hand * bank * side[1], hand * bank * side[2]);
       this.flows.push(along, hand);
-      this.drape(cell, place);
+      this.drape(isWide ? nearestCell(this.grid, ...place, cell) : cell, place);
     }
     if (joins) this.index.push(first - 2, first - 1, first, first - 1, first + 1, first);
   }
@@ -181,18 +259,19 @@ class Ribbons {
    */
   private drape(cell: number, place: Vector): void {
     const { centers, neighbors, cellCorners, corners } = this.grid;
-    const sides = ringSize(neighbors, cell);
-    const center = [centers[3 * cell]!, centers[3 * cell + 1]!, centers[3 * cell + 2]!] as const;
-    const corner = (k: number): Vector => {
-      const c = 3 * cellCorners[RING * cell + (k % sides)]!;
-      return [corners[c]!, corners[c + 1]!, corners[c + 2]!];
-    };
-    const around = cross(center, place);
-    let slot = 0;
-    for (; slot < sides - 1; slot++) if (dot(around, corner(slot)) <= 0 && dot(around, corner(slot + 1)) >= 0) break;
+    const sides = ringSize(neighbors, cell), center = 3 * cell;
+    const corner = (k: number): number => 3 * cellCorners[RING * cell + (k === sides ? 0 : k)]!;
+    // The triangle is the one between two corners on either side of the line from the centre through the place.
+    let slot = 0, turn = volume(centers, center, place, 0, corners, corner(0));
+    for (; slot < sides - 1; slot++) {
+      const next = volume(centers, center, place, 0, corners, corner(slot + 1));
+      if (turn <= 0 && next >= 0) break;
+      turn = next;
+    }
     const p = corner(slot), q = corner(slot + 1);
-    const middle = Math.max(0, dot(place, cross(p, q)));
-    const first = Math.max(0, dot(place, cross(q, center))), second = Math.max(0, dot(place, cross(center, p)));
+    const middle = Math.max(0, volume(place, 0, corners, p, corners, q));
+    const first = Math.max(0, volume(place, 0, corners, q, centers, center));
+    const second = Math.max(0, volume(place, 0, centers, center, corners, p));
     const total = middle + first + second, x = first / total / 3, y = second / total / 3;
     const near = (k: number): number => neighbors[RING * cell + (k % sides)]!;
     this.cells.push(cell, near(slot), near(slot + 1), near(slot + 2));
@@ -243,6 +322,13 @@ export function drapeRiver(material: THREE.Material, textures: CellTextures, par
 
 function cross(a: Vector, b: Vector): Vector {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+/** a · (b × c), for vectors that start at some place in a list. It is called too often to make new arrays. */
+function volume(a: ArrayLike<number>, i: number, b: ArrayLike<number>, j: number, c: ArrayLike<number>, k: number): number {
+  return a[i]! * (b[j + 1]! * c[k + 2]! - b[j + 2]! * c[k + 1]!)
+    + a[i + 1]! * (b[j + 2]! * c[k]! - b[j]! * c[k + 2]!)
+    + a[i + 2]! * (b[j]! * c[k + 1]! - b[j + 1]! * c[k]!);
 }
 
 function dot(a: Vector, b: Vector): number {

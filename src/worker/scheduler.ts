@@ -94,7 +94,7 @@ export class ClimateScheduler {
     }
     const drawing = copyDrawing(world.drawing);
     this.worker.postMessage(
-      { id, gridLevel, elevationM, drawing, settings, live }, [elevationM.buffer, drawing.paint.buffer, drawing.spring.buffer],
+      { id, gridLevel, elevationM, drawing, settings, live }, [elevationM.buffer, drawing.paint.buffer, drawing.buried.buffer],
     );
   }
 

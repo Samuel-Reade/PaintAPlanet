@@ -38,7 +38,7 @@ Node 22.18 or newer.
 |---|---|---|
 | Land | `1` | brings land out of the sea, then raises it |
 | Water | `2` | cuts sea into land, then deepens it |
-| River | `3` | digs a river along the drag, from its source to the sea or a lake |
+| River | `3` | draws a river, right under the pointer |
 | Raise, Lower, Smooth | `4` `5` `6` | shape the ground without changing what covers it |
 | A biome | | paints that biome, and raises the land under it |
 
@@ -48,11 +48,13 @@ ground back to the climate.
 
 **The longer you stay, the more the ground moves.** Holding still at the default
 strength adds about 500 m a second, and rubbing one spot does the same. Strength
-sets the speed, and for a river how much water it carries.
+sets the speed.
 
-A drawn river cuts its bed so that it always runs downhill, so it cannot loop or
-climb. Start on land and it flows the way you drag. Start at sea and it is followed
-inland, up to its source. Lakes and rivers need land to lie in.
+**A river is the line you draw.** Size sets how wide it is and how much water it
+carries. It may end on land, cross itself, or run in a circle. It flows the way you
+drag, or down to the sea if you start there. The ground under it is cut to run
+downhill, which opens a valley through any mountains in its way. Land or water drawn
+over a river wipes it out. Lakes and rivers need land to lie in.
 
 `[` and `]` change the brush size. Ctrl or Cmd with `Z` undoes the last 100 changes.
 In the World panel, **Blank ocean** starts over with open sea and **New land** with
@@ -66,9 +68,12 @@ long way off. That is the point of the simulation, but it is not what you want w
 drawing a map.
 
 So the page opens with it off. Rain then depends on latitude, with fixed drier and
-wetter patches. An edit changes the land it touches, and rivers and lakes nearby can
-find a new way around it. In a test on three planets, a new mountain range changed no
-biome at all more than 3,000 km away.
+wetter patches, and rivers and lakes are only where you draw them. An edit changes the
+land it touches. In a test on three planets, a new mountain range changed no biome at
+all more than 3,000 km away.
+
+Switch it on and rain runs off the land, so rivers and lakes form by themselves. The
+rivers you drew stay where they are, and others flow into them.
 
 ## Ask it why
 
@@ -131,7 +136,8 @@ flowchart LR
    is no rule for them. With **Living climate** off, this step is replaced by a fixed
    map of rain by latitude, and step 4 has no effect.
 6. **Rivers and lakes**: hollows fill, water runs downhill, and basins that
-   evaporate more than they receive shrink into closed lakes.
+   evaporate more than they receive shrink into closed lakes. With **Living climate**
+   off, there is only the water you drew.
 7. **Biomes** from temperature and rainfall, except where you painted one.
 
 ## Does it work on Earth?
@@ -192,7 +198,7 @@ hexagons, and the **Natural** view adds trees, peaks and clouds.
 | Ground colour | the biome, or the chosen map |
 | Trees, cacti and bushes | the biome of the cell they stand on |
 | Snowy peaks | ground above 2,400 m |
-| Rivers and lakes | the cells where the simulation has them; rivers get wider with the water they carry, and their ripples move downstream |
+| Rivers and lakes | the lines and lakes you drew, and with Living climate on, the cells where the simulation has them; rivers get wider with the water they carry, and their ripples move downstream |
 | Clouds | places with more than 1,300 mm of rain a year, more of them where it is wetter; they drift with the wind |
 
 One tree stands for a whole forest, and heights are exaggerated. Which cells of a

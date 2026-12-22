@@ -3,7 +3,7 @@ import { coverPlanet, type Cover } from './cover.ts';
 import { emptyDrawing, type Drawing } from './drawing.ts';
 import { smoothField } from './fields.ts';
 import { RING, type Grid } from './grid.ts';
-import { computeHydrology, type Hydrology } from './hydrology.ts';
+import { computeHydrology, drawnHydrology, type Hydrology } from './hydrology.ts';
 import { moistureSteps, type Moisture } from './moisture.ts';
 import { findOcean } from './ocean.ts';
 import { steadyMoisture } from './steady.ts';
@@ -123,7 +123,9 @@ export function findShore(
 /** Steps 6 and 7, once rainfall is known. */
 function settle(grid: Grid, ground: Ground, moisture: Moisture, { living }: WorldSettings, drawing: Drawing): Climate {
   const { heightM, ocean, temperatureC } = ground;
-  const hydrology = computeHydrology(grid, heightM, ocean, temperatureC, moisture.rainfallMm, drawing);
+  const hydrology = living
+    ? computeHydrology(grid, heightM, ocean, temperatureC, moisture.rainfallMm, drawing)
+    : drawnHydrology(grid, heightM, ocean, drawing);
   const cover = coverPlanet(ocean, hydrology.lake, temperatureC, moisture.rainfallMm, drawing.paint, living);
   return { ...ground, ...cover, moisture, hydrology, living };
 }

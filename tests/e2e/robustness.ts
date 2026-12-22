@@ -20,10 +20,10 @@ export function robustnessSuite(block: number, edits: number): void {
         // Any of the six tools, or one of the ten biomes.
         if (random() < 0.7) await page.keyboard.press(String(Math.floor(between(1, 7))));
         else await page.locator('#biomes label').nth(Math.floor(between(0, 10))).click();
-        const sized = await page.locator('#size').isEnabled();
-        const size = String(Math.floor(between(10, 61)));
-        if (sized) await page.locator('#size').fill(size);
-        await page.locator('#strength').fill(String(Math.floor(between(1, 11))));
+        await page.locator('#size').fill(String(Math.floor(between(10, 61))));
+        // A river only has a size.
+        const strength = String(Math.floor(between(1, 11)));
+        if (await page.locator('#strength').isEnabled()) await page.locator('#strength').fill(strength);
         await page.mouse.move(between(380, 900), between(80, 620));
         await page.mouse.down();
         for (let n = 0; n < 3; n++) await page.mouse.move(between(330, 950), between(60, 650), { steps: 3 });

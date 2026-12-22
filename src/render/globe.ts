@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BIOME } from '../sim/biomes.ts';
-import { isSeaPaint, UNPAINTED } from '../sim/drawing.ts';
+import { findReaches, type Reach } from '../sim/course.ts';
+import { isSeaPaint, UNPAINTED, type Drawing } from '../sim/drawing.ts';
 import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
@@ -9,7 +10,7 @@ import { DETAILS, type Detail } from './detail.ts';
 import { Orbit } from './orbit.ts';
 import { OPENING_LAYER, paintCell, type Layer } from './palette.ts';
 import { surfGeometry, windGeometry } from './ribbons.ts';
-import { drapeRiver, riverGeometry } from './rivers.ts';
+import { drapeRiver, drawnGeometry, riverGeometry } from './rivers.ts';
 import { Scenery } from './scenery.ts';
 import { sky } from './sky.ts';
 
@@ -50,9 +51,9 @@ export class Globe {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(VIEW_ANGLE, 1, 0.1, 20);
   private readonly textures: CellTextures;
-  private readonly rivers: THREE.Mesh;
-  /** The same ribbons as the rivers, darker and a little wider. */
-  private readonly banks: THREE.Mesh;
+  /** Rivers the simulation finds, and rivers drawn by hand. */
+  private readonly rivers: RiverMeshes;
+  private readonly drawnRivers: RiverMeshes;
   private readonly flowClock = { value: 0 };
   private readonly surf: THREE.Mesh;
   private readonly wind: THREE.Mesh;
@@ -70,6 +71,9 @@ export class Globe {
   private rising = false;
   private fadeSeconds = FADE_SECONDS;
   private climate: Climate | undefined;
+  /** Rivers the visitor drew, including one in progress. */
+  private drawing: Drawing | undefined;
+  private reaches: readonly Reach[] = [];
   private layer = OPENING_LAYER;
   private windWanted = true;
   /** Pixels at the bottom of the canvas that the brush tray covers. */
@@ -105,8 +109,11 @@ export class Globe {
     drapeRibbon(foam, this.textures, 0.0014);
     drapeRibbon(air, this.textures, 0.055, true);
     this.surf = new THREE.Mesh(new THREE.BufferGeometry(), foam);
-    this.rivers = new THREE.Mesh(new THREE.BufferGeometry(), water);
-    this.banks = new THREE.Mesh(this.rivers.geometry, bank);
+    const riverMeshes = (): RiverMeshes => ({
+      water: new THREE.Mesh(new THREE.BufferGeometry(), water), banks: new THREE.Mesh(new THREE.BufferGeometry(), bank),
+    });
+    this.rivers = riverMeshes();
+    this.drawnRivers = riverMeshes();
     this.wind = new THREE.Mesh(new THREE.BufferGeometry(), air);
     const ring = (order: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> => {
       const mesh = new THREE.Mesh(
@@ -127,7 +134,8 @@ export class Globe {
     // Drawn first and then painted over, so it only shows around the planet.
     outline.renderOrder = -1;
     this.scene.add(
-      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.banks, this.rivers, this.wind,
+      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.wind,
+      this.rivers.banks, this.drawnRivers.banks, this.rivers.water, this.drawnRivers.water,
       this.cursorInk, this.cursor,
       this.scenery.group,
     );
@@ -167,8 +175,9 @@ export class Globe {
   }
 
   /** Shows new ground straight away, keeping the last known climate. */
-  setTerrain(elevationM: Float32Array, seaLevelM: number, paint: Uint8Array): void {
-    const { climate, textures } = this;
+  setTerrain(elevationM: Float32Array, seaLevelM: number, drawing: Drawing): void {
+    const { climate, textures } = this, { paint } = drawing;
+    const hadRivers = this.reaches.length > 0;
     let repaint = false;
     for (let i = 0; i < this.grid.cellCount; i++) {
       const height = Math.fround(elevationM[i]! - seaLevelM), isPainted = paint[i] !== this.paintOn[i];
@@ -186,6 +195,9 @@ export class Globe {
     this.hasTerrain = true;
     this.rising = true;
     if (repaint) textures.colorsChanged();
+    this.drawing = drawing;
+    // A river has to follow the pointer like ink, so it does not wait for the climate.
+    if (hadRivers || drawing.rivers.length > 0) this.traceRivers();
   }
 
   /** Shows a new climate for the ground already on display. */
@@ -195,8 +207,8 @@ export class Globe {
     this.rising = true;
     this.fadeSeconds = live ? LIVE_FADE_SECONDS : FADE_SECONDS;
     this.repaint();
-    replaceGeometry(this.rivers, riverGeometry(this.grid, climate));
-    this.banks.geometry = this.rivers.geometry;
+    this.traceRivers();
+    layRivers(this.rivers, riverGeometry(this.grid, climate, this.reaches));
     replaceGeometry(this.surf, surfGeometry(this.grid, climate));
     replaceGeometry(this.wind, windGeometry(this.grid, climate));
     this.scenery.update(climate);
@@ -210,8 +222,11 @@ export class Globe {
     this.repaint();
   }
 
-  /** The unit vector under a screen position, or null over the background. */
-  pick(clientX: number, clientY: number): [number, number, number] | null {
+  /**
+   * The unit vector under a screen position, or null over the background. With a
+   * ceiling, in planet radii, it looks through any ground that rises above it.
+   */
+  pick(clientX: number, clientY: number, ceiling = Infinity): [number, number, number] | null {
     const box = this.canvas.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2,
@@ -226,11 +241,16 @@ export class Globe {
     for (let round = 0; round < 4; round++) {
       hit.normalize();
       cell = nearestCell(this.grid, hit.x, hit.y, hit.z, cell);
-      sphere.radius = Math.max(0.9, 1 + this.textures.lift[cell]!);
+      sphere.radius = Math.max(0.9, 1 + Math.min(ceiling, this.textures.lift[cell]!));
       if (!caster.ray.intersectSphere(sphere, hit)) break;
     }
     hit.normalize();
     return [hit.x, hit.y, hit.z];
+  }
+
+  /** How high the ground at a place is drawn once it has stopped moving, planet radii. */
+  liftAt(at: readonly [number, number, number]): number {
+    return this.targetLift[nearestCell(this.grid, ...at)]!;
   }
 
   /** Where a place appears on screen, CSS pixels, and whether it faces the camera. */
@@ -304,6 +324,17 @@ export class Globe {
     return (height / RADIUS_M) * EXAGGERATION;
   }
 
+  /** Finds the parts of the drawn rivers that show, and draws them. */
+  private traceRivers(): void {
+    const { grid, climate, drawing, heightM, paintOn } = this;
+    if (!climate) return;
+    // Low ground is dry where a living climate finds no way in for the sea.
+    const isWater = (cell: number): boolean =>
+      paintOn[cell] === BIOME.lake || (heightM[cell]! < 0 && (!climate.living || climate.ocean[cell] === 1));
+    this.reaches = drawing ? findReaches(grid, drawing, isWater) : [];
+    layRivers(this.drawnRivers, drawnGeometry(grid, climate, this.reaches));
+  }
+
   private repaint(): void {
     const { textures } = this;
     textures.restartFade();
@@ -355,6 +386,17 @@ export class Globe {
     // Centre the planet above the tray, but draw the sky behind it too.
     camera.setViewOffset(clientWidth, viewHeight, 0, 0, clientWidth, clientHeight);
   }
+}
+
+/** Water, and the same ribbons below it, darker and a little wider. */
+interface RiverMeshes {
+  readonly water: THREE.Mesh;
+  readonly banks: THREE.Mesh;
+}
+
+function layRivers({ water, banks }: RiverMeshes, geometry: THREE.BufferGeometry): void {
+  replaceGeometry(water, geometry);
+  banks.geometry = geometry;
 }
 
 function replaceGeometry(mesh: THREE.Mesh, geometry: THREE.BufferGeometry): void {

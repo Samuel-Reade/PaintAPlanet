@@ -10,10 +10,10 @@ export interface WorldSettings {
   readonly warmthC: number;
   readonly spin: Spin;
   /**
-   * Whether wind and rain decide what grows where nobody painted. They connect
-   * the whole planet, so an edit can change places far away. If false, latitude
-   * and height decide, and an edit changes only the land it touches and the
-   * rivers and lakes around it.
+   * Whether wind and rain decide what grows where nobody painted, and where
+   * rivers run. They connect the whole planet, so an edit can change places far
+   * away. If false, latitude and height decide what grows, rivers and lakes are
+   * only where they were drawn, and an edit changes only the land it touches.
    */
   readonly living: boolean;
 }

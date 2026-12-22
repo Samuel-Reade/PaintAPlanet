@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { Session } from '../../src/app/session.ts';
 import { BIOME, type Biome } from '../../src/sim/biomes.ts';
-import { BRUSH, PLANET_RADIUS_KM } from '../../src/sim/constants.ts';
-import { UNPAINTED } from '../../src/sim/drawing.ts';
+import { BRUSH, PLANET_RADIUS_KM, RIVER } from '../../src/sim/constants.ts';
+import { findReaches, type Reach } from '../../src/sim/course.ts';
+import { drawnFlow, UNPAINTED } from '../../src/sim/drawing.ts';
 import { describePlace } from '../../src/sim/explain.ts';
-import { getGrid, nearestCell } from '../../src/sim/grid.ts';
+import { getGrid, nearestCell, RING, ringSize } from '../../src/sim/grid.ts';
 import { LAKE } from '../../src/sim/hydrology.ts';
 import { findShore, previewSteps, simulateClimate, type Climate, type RainRecord } from '../../src/sim/simulate.ts';
 import { finish } from '../../src/sim/steps.ts';
@@ -182,58 +183,172 @@ describe('drawing water', () => {
   });
 });
 
+test('no river or lake appears on land unless somebody draws it', () => {
+  for (const session of [island(), ...[7, 21, 53].map((seed) => new Session(grid, seed, STEADY))]) {
+    drag(session, { tool: 'raise', radius: 21, strength: 6 }, [[-8, 5], [8, 5]], 5);
+    const { hydrology, biome } = climateOf(session);
+    expect(hydrology.river).not.toContain(1);
+    expect(new Set(hydrology.lake)).toEqual(new Set([LAKE.none]));
+    expect(biome).not.toContain(BIOME.lake);
+  }
+  // Rain makes them as soon as the climate is alive.
+  expect(climateOf(island({ ...STEADY, living: true })).hydrology.river).toContain(1);
+});
+
 describe('drawing rivers', () => {
   const river: Brush = { tool: 'river', radius: BRUSH.minRadius, strength: 5 };
-  /** Cells from a place down to where its water ends. */
-  function runFrom(climate: Climate, start: number): number[] {
-    const run = [start], { downstream } = climate.hydrology;
-    while (downstream[run.at(-1)!]! >= 0 && run.length <= grid.cellCount) run.push(downstream[run.at(-1)!]!);
-    return run;
-  }
+  type Stops = readonly (readonly [lat: number, lon: number])[];
+  /** What shows of the drawn rivers. */
+  const reachesOf = (session: Session, { ocean } = climateOf(session)): Reach[] =>
+    findReaches(grid, session.drawing, (cell) => ocean[cell] === 1 || session.drawing.paint[cell] === BIOME.lake);
+  const placesOf = ({ places }: Reach): Place[] =>
+    Array.from({ length: places.length / 3 }, (_, n) => [places[3 * n]!, places[3 * n + 1]!, places[3 * n + 2]!]);
+  const kmBetween = (a: Place, b: Place): number => PLANET_RADIUS_KM * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const kmToRiver = (session: Session, place: Place): number =>
+    Math.min(...reachesOf(session).flatMap(placesOf).map((on) => kmBetween(on, place)));
+  const circle: Stops = Array.from({ length: 25 }, (_, n) => [5 * Math.sin((n * Math.PI) / 12), 5 * Math.cos((n * Math.PI) / 12)]);
 
-  test.each([
+  test.each<[string, Stops]>([
     ['from the hills to the sea', [[0, 0], [4, 4], [0, 8], [-4, 12], [-4, 25]]],
     ['from the sea inland', [[-4, 25], [-4, 12], [0, 8], [4, 4], [0, 0]]],
-  ] as const)('drawn %s, it runs along the drag and into the sea', (_, stops) => {
-    const session = island();
-    // Hills in the way, which the river must cut through.
-    drag(session, { tool: 'raise', radius: 21, strength: 6 }, [[-8, 5], [8, 5]], 5);
-    expect(drag(session, river, stops)).toBe(true);
-    const climate = climateOf(session);
-    const run = runFrom(climate, cellAt(0, 0));
-    expect(climate.ocean[run.at(-1)!]).toBe(1);
-    expect(new Set(run).size).toBe(run.length);
-    for (const i of run.slice(0, -1)) expect(climate.hydrology.river[i]).toBe(1);
-    for (const [lat, lon] of [[4, 4], [0, 8]] as const) {
-      expect(Math.min(...run.map((i) => distanceKm(i, at(lat, lon))))).toBeLessThan(1.2 * grid.spacingKm);
-    }
-  });
-
-  test('never loops, however wildly it is drawn', () => {
-    for (let seed = 1; seed <= 12; seed++) {
-      const session = island();
-      const wild = (n: number): number => 9 * Math.sin(seed * 12.9 + n * (1.7 + seed / 5));
-      drag(session, river, Array.from({ length: 9 }, (_, n) => [wild(n), wild(n + 40)] as const));
+    ['and stopped on land', [[-5, -6], [2, -3], [-3, 0], [3, 5]]],
+    ['in a circle', circle],
+    ['across itself', [[-5, 0], [5, 5], [5, -5], [-5, 3]]],
+  ])('drawn %s, it is the line that was drawn, in either climate', (_, stops) => {
+    for (const living of [false, true]) {
+      const session = island({ ...STEADY, living });
+      // Hills in the way, which the river must cut through.
+      drag(session, { tool: 'raise', radius: 21, strength: 6 }, [[-8, 5], [8, 5]], 5);
+      expect(drag(session, river, stops)).toBe(true);
       const climate = climateOf(session);
-      for (let i = 0; i < grid.cellCount; i++) if (session.drawing.spring[i]) expect(runFrom(climate, i).length).toBeLessThan(500);
+      // Corners are rounded, so a place there may lie a little off the line.
+      for (const [lat, lon] of stops) if (!climate.ocean[cellAt(lat, lon)]) expect(kmToRiver(session, at(lat, lon))).toBeLessThan(60);
+      for (const reach of reachesOf(session)) {
+        for (const cell of reach.cells) {
+          expect(climate.hydrology.river[cell]).toBe(1);
+          expect(climate.hydrology.lake[cell]).toBe(LAKE.none);
+        }
+      }
     }
   });
 
-  test('ends in a lake that was drawn in its way', () => {
+  test('there is nothing but the line, and it ends where the drag ends', () => {
+    const session = island();
+    drag(session, river, [[-5, -6], [2, -3], [-3, 0], [3, 5]]);
+    const { hydrology } = climateOf(session), reaches = reachesOf(session);
+    expect(reaches).toHaveLength(1);
+    const cells = new Set(reaches[0]!.cells);
+    hydrology.river.forEach((isRiver, i) => expect(isRiver === 1).toBe(cells.has(i)));
+    const places = placesOf(reaches[0]!);
+    expect(kmBetween(places[0]!, at(-5, -6))).toBeLessThan(10);
+    expect(kmBetween(places.at(-1)!, at(3, 5))).toBeLessThan(30);
+    expect(reaches[0]!.into).toBe(-1);
+  });
+
+  test('it flows the way it was drawn, or down to the sea it started from', () => {
+    for (const stops of [[[0, 0], [0, 25]], [[0, 25], [0, 0]]] as const) {
+      const session = island();
+      drag(session, river, stops);
+      const climate = climateOf(session), [reach] = reachesOf(session, climate);
+      expect(kmBetween(placesOf(reach!)[0]!, at(0, 0))).toBeLessThan(30);
+      expect(climate.ocean[reach!.into]).toBe(1);
+    }
+  });
+
+  test('its bed never climbs, even through mountains', () => {
+    const session = island();
+    drag(session, { tool: 'raise', radius: 21, strength: 6 }, [[-8, 5], [8, 5]], 5);
+    drag(session, river, [[0, -6], [2, 0], [-2, 8], [0, 25]]);
+    const { heightM } = climateOf(session);
+    const bed = reachesOf(session)[0]!.cells.map((cell) => heightM[cell]!);
+    for (let n = 1; n < bed.length; n++) expect(bed[n]).toBeLessThanOrEqual(bed[n - 1]!);
+  });
+
+  test('it opens a valley through high mountains, and leaves hills beside it alone', () => {
+    const session = island();
+    for (let n = 0; n < 2; n++) drag(session, { tool: 'raise', radius: 21, strength: 10 }, [[-8, 0], [8, 0]]);
+    const uncut = session.elevationM.slice();
+    drag(session, river, [[0, -7], [0, 25]]);
+    const cells = new Set(reachesOf(session)[0]!.cells), steepest = RIVER.valleyRise * grid.spacingKm;
+    expect(Math.max(...[...cells].map((cell) => uncut[cell]!))).toBeGreaterThan(5000);
+    let lowered = 0;
+    for (let i = 0; i < grid.cellCount; i++) {
+      if (cells.has(i)) {
+        for (let k = RING * i; k < RING * i + ringSize(grid.neighbors, i); k++) {
+          expect(session.elevationM[grid.neighbors[k]!]! - session.elevationM[i]!).toBeLessThanOrEqual(steepest + 1);
+        }
+      } else if (session.elevationM[i] !== uncut[i]) {
+        lowered++;
+        expect(uncut[i]).toBeGreaterThan(steepest);
+      }
+    }
+    expect(lowered).toBeGreaterThan(3);
+    session.undo();
+    expect(session.elevationM).toEqual(uncut);
+  });
+
+  test('water drains one way however wildly rivers are drawn', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const session = island(seed % 2 ? STEADY : { ...STEADY, living: true });
+      const wild = (n: number): number => 9 * Math.sin(seed * 12.9 + n * (1.7 + seed / 5));
+      for (const from of [0, 100]) drag(session, river, Array.from({ length: 9 }, (_, n) => [wild(from + n), wild(from + n + 40)] as const));
+      const { downstream, river: rivers } = climateOf(session).hydrology;
+      for (let i = 0; i < grid.cellCount; i++) {
+        if (!rivers[i]) continue;
+        let steps = 0;
+        for (let cell = i; cell >= 0 && steps <= 500; cell = downstream[cell]!) steps++;
+        expect(steps).toBeLessThan(500);
+      }
+    }
+  });
+
+  test('a bigger size carries more water', () => {
+    const flows = [1, 4, 10].map((strength) => {
+      const session = island();
+      drag(session, { ...river, strength }, [[0, 0], [0, 25]]);
+      return climateOf(session).hydrology.dischargeM3S[cellAt(0, 5)]!;
+    });
+    expect(flows[1]).toBeGreaterThan(5 * flows[0]!);
+    expect(flows[2]).toBeGreaterThan(5 * flows[1]!);
+  });
+
+  test('runs into a lake that was drawn in its way', () => {
     const session = island();
     drag(session, biomeBrush(BIOME.lake, 12), [[0, 5]]);
     drag(session, river, [[0, -5], [0, 5]]);
-    const climate = climateOf(session);
-    expect(runFrom(climate, cellAt(0, -5)).some((i) => session.drawing.paint[i] === BIOME.lake)).toBe(true);
+    const [reach] = reachesOf(session), { hydrology } = climateOf(session);
+    expect(session.drawing.paint[reach!.into]).toBe(BIOME.lake);
+    session.drawing.paint.forEach((paint, i) => {
+      if (paint !== BIOME.lake) return;
+      expect(hydrology.dischargeM3S[i]).toBe(drawnFlow(river.strength));
+      expect(hydrology.river[i]).toBe(0);
+    });
   });
 
-  test('survives a biome drawn over it, but not fresh land', () => {
-    const session = island(), source = cellAt(0, 0);
-    drag(session, river, [[0, 0], [0, 25]]);
-    drag(session, biomeBrush(BIOME.desert), [[0, 0]]);
-    expect(climateOf(session).hydrology.river[source]).toBe(1);
-    drag(session, LAND, [[0, 0]]);
-    expect(session.drawing.spring[source]).toBe(0);
+  test('stays under a biome drawn over it, but fresh land and water wipe it out for good', () => {
+    for (const eraser of [LAND, { tool: 'water', radius: 12, strength: 5 } as const]) {
+      const session = island(), small = { ...eraser, radius: 12 };
+      drag(session, river, [[0, -6], [0, 25]]);
+      drag(session, biomeBrush(BIOME.desert), [[0, 0]]);
+      expect(kmToRiver(session, at(0, 0))).toBeLessThan(30);
+      drag(session, small, [[0, 0]]);
+      expect(kmToRiver(session, at(0, 0))).toBeGreaterThan(100);
+      // The rest is still there, on both sides.
+      expect(reachesOf(session)).toHaveLength(2);
+      // Another river there does not bring it back.
+      drag(session, LAND, [[0, 0]]);
+      drag(session, river, [[-6, 0], [6, 0]]);
+      expect(kmToRiver(session, at(0, 2))).toBeGreaterThan(100);
+      expect(kmToRiver(session, at(0, 0))).toBeLessThan(30);
+    }
+  });
+
+  test('needs a drag, and land', () => {
+    const session = island(), strokes = session.world.strokes.length;
+    expect(drag(session, river, [[0, 0]])).toBe(false);
+    expect(drag(session, river, [[0, 90], [0, 100]])).toBe(false);
+    expect(session.world.strokes).toHaveLength(strokes);
+    expect(session.drawing.rivers).toHaveLength(0);
   });
 });
 

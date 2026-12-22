@@ -3,10 +3,12 @@ import { expect, test } from 'vitest';
 import { CellTextures } from '../../src/render/cellTextures.ts';
 import { LAYERS, paintCell } from '../../src/render/palette.ts';
 import { surfGeometry } from '../../src/render/ribbons.ts';
-import { riverGeometry } from '../../src/render/rivers.ts';
+import { drawnGeometry, riverGeometry } from '../../src/render/rivers.ts';
 import { cloudAt, cloudsOver, propAt, Scenery, type Prop } from '../../src/render/scenery.ts';
 import { BIOME } from '../../src/sim/biomes.ts';
-import { BIOME_LIMITS } from '../../src/sim/constants.ts';
+import { BIOME_LIMITS, PLANET_RADIUS_KM } from '../../src/sim/constants.ts';
+import { findReaches, RiverCourse } from '../../src/sim/course.ts';
+import { emptyDrawing } from '../../src/sim/drawing.ts';
 import { getGrid, RING, ringSize } from '../../src/sim/grid.ts';
 import { LAKE } from '../../src/sim/hydrology.ts';
 import { findRidgeSite, raiseRidge, toLocal } from '../../src/sim/scenarios.ts';
@@ -175,4 +177,30 @@ test('rivers bend without a corner, and lie on the ground', () => {
   }
   expect(bends).toBeGreaterThan(100);
   expect(corners / bends).toBeLessThan(0.01);
+});
+
+test('a drawn river shows along its line, and the rivers it meets run into it', () => {
+  const ground = elevation.slice(), drawing = emptyDrawing(grid.cellCount);
+  // Straight across the rivers that are there already.
+  const [x, y, z] = site.origin, line = Array.from({ length: 41 }, (_, n) => {
+    const share = (n - 20) * 0.012, length = Math.hypot(x + share, y - share, z);
+    return [(x + share) / length, (y - share) / length, z / length] as const;
+  });
+  new RiverCourse(grid, ground, drawing, 0, 5).extend(line);
+  const climate = simulateClimate(grid, ground, DEFAULT_SETTINGS, drawing);
+  const reaches = findReaches(grid, drawing, (cell) => climate.ocean[cell] === 1);
+  const ribbon = drawnGeometry(grid, climate, reaches), position = ribbon.getAttribute('position'), weights = ribbon.getAttribute('weights');
+  const kmTo = (v: number, [a, b, c]: readonly [number, number, number]): number =>
+    PLANET_RADIUS_KM * Math.hypot(position.getX(v) - a, position.getY(v) - b, position.getZ(v) - c);
+  expect(position.count).toBeGreaterThan(200);
+  for (let v = 0; v < position.count; v++) {
+    expect(Math.min(...line.map((place) => kmTo(v, place)))).toBeLessThan(140);
+    expect(weights.getX(v) + weights.getY(v) + weights.getZ(v) + weights.getW(v)).toBeCloseTo(1, 4);
+  }
+  const own = new Set(reaches.flatMap(({ cells }) => cells)), { river, downstream } = climate.hydrology;
+  const joining = [...own].filter((i) => [...river.keys()].some((j) => river[j] && downstream[j] === i && !own.has(j)));
+  expect(joining.length).toBeGreaterThan(2);
+  const natural = riverGeometry(grid, climate, reaches).getAttribute('cells'), drawn = new Set<number>();
+  for (let v = 0; v < natural.count; v++) drawn.add(natural.getX(v));
+  expect(joining.filter((i) => !drawn.has(i))).toEqual([]);
 });

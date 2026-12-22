@@ -6,7 +6,7 @@ import type { Grid } from '../sim/grid.ts';
 import { seededElevation, seededRuggedness } from '../sim/terrain.ts';
 import { draws, EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
 
-/** The spec asks for 30. A step costs one elevation field and one drawing, about 240 KB. */
+/** The spec asks for 30. A step costs one elevation field and one drawing, about 280 KB. */
 export const HISTORY_LIMIT = 100;
 
 /** One moment in history. Never modified, so undo is exact. */

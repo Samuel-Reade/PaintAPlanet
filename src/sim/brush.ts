@@ -56,11 +56,22 @@ export class StrokeApplier {
     return this.course?.flows ?? this.worked;
   }
 
+  /** Draws a whole stroke at once. */
+  replay(points: readonly number[]): void {
+    if (this.course) {
+      const places: [number, number, number][] = [];
+      for (let p = 0; p < points.length; p += 2) places.push(decodeDirection(points[p]!, points[p + 1]!));
+      this.course.extend(places);
+      return;
+    }
+    for (let p = 0; p < points.length; p += 2) this.addPoint(points[p]!, points[p + 1]!);
+  }
+
   /** Continues the stroke to an encoded place, or lingers if it has not moved. */
   addPoint(u: number, v: number): void {
     const to = decodeDirection(u, v);
     if (this.course) {
-      this.course.extend(to);
+      this.course.extend([to]);
       return;
     }
     const from = this.last;
@@ -138,7 +149,7 @@ export class StrokeApplier {
    * does the same downwards.
    */
   private draw(lingers: boolean): void {
-    const { elevation, ruggedness, cells, weights, cover, seaLevelM } = this, { paint, spring } = this.drawing;
+    const { elevation, ruggedness, cells, weights, cover, seaLevelM } = this, { paint, rivers, buried } = this.drawing;
     const amount = this.brush.strength * BRUSH.drawMetresPerStrength * (lingers ? BRUSH.lingerBoost : 1);
     const isLand = cover >= BIOME.ice;
     for (let n = 0; n < cells.length; n++) {
@@ -159,7 +170,7 @@ export class StrokeApplier {
       paint[i] = cover;
       this.worked = true;
       // Biomes go over a river without stopping it. Fresh land or water wipes it out.
-      if (cover === UNPAINTED || !isLand) spring[i] = 0;
+      if (cover === UNPAINTED || !isLand) buried[i] = rivers.length;
     }
     if (isLand) this.addShelf();
   }
@@ -227,6 +238,5 @@ function lowerRate(height: number): number {
 export function applyStroke(
   grid: Grid, elevation: Float32Array, ruggedness: Float32Array, stroke: Stroke, drawing?: Drawing,
 ): void {
-  const applier = new StrokeApplier(grid, elevation, ruggedness, stroke, drawing);
-  for (let p = 0; p < stroke.points.length; p += 2) applier.addPoint(stroke.points[p]!, stroke.points[p + 1]!);
+  new StrokeApplier(grid, elevation, ruggedness, stroke, drawing).replay(stroke.points);
 }
