@@ -123,15 +123,63 @@ test('one finger on the background turns, and pinching zooms', async ({ page }) 
   await settled(page);
 });
 
+test('a tap explains the place, one panel at a time', async ({ page }) => {
+  const errors = await openPlanet(page);
+  await page.touchscreen.tap(180, 215);
+  const card = page.locator('#place');
+  await expect(card).toBeVisible();
+  await expect(page.locator('#place-why')).toHaveText(/^[A-Z].*\.$/);
+  // The card docks between the planet and the tray, clear of the pin.
+  const box = (await card.boundingBox())!, tray = (await page.locator('#brush').boundingBox())!;
+  expect(box.y).toBeGreaterThan(230);
+  expect(box.y + box.height).toBeLessThanOrEqual(tray.y);
+  await page.locator('#world summary').tap();
+  await expect(card).toBeHidden();
+  await page.touchscreen.tap(60, 300);
+  await expect(card).toBeVisible();
+  await expect(page.locator('#world')).not.toHaveAttribute('open');
+
+  await page.locator('#world summary').tap();
+  await page.locator('#look').tap();
+  await expect(card).toBeHidden();
+  await page.locator('#steps summary').nth(4).tap();
+  await expect(page.locator('#reading')).toHaveText(/^At the pin: [\d,]+ mm per year$/);
+  await expect(page.locator('#steps details[open] p')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#legend')).toBeInViewport({ ratio: 1 });
+  await page.locator('#close-lab').tap();
+  await expect(card).toBeVisible();
+  await page.locator('#close-place').tap();
+  await expect(card).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
 test('every control fits a 360 px phone and is big enough to press', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   await openPlanet(page);
+  const all = page.locator('button, #tools label, #layer label, .switch, input[type="range"], #share-link, summary');
+  const check = async (): Promise<void> => {
+    for (const control of await all.all()) {
+      if (!await control.isVisible()) continue;
+      await control.scrollIntoViewIfNeeded();
+      const box = (await control.boundingBox())!;
+      const name = await control.evaluate((e) => {
+        e.setAttribute('data-checked', '');
+        return e.id || e.textContent!.trim();
+      });
+      expect(box.x, name).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(360);
+      expect(box.height, name).toBeGreaterThanOrEqual(24);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  };
+  await page.touchscreen.tap(180, 180);
+  await check();
   await page.locator('#world summary').click();
-  for (const control of await page.locator('button, #tools label, #layer label, .switch, input[type="range"], summary').all()) {
-    await control.scrollIntoViewIfNeeded();
-    const box = (await control.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(360);
-    expect(box.height).toBeGreaterThanOrEqual(24);
-  }
+  await page.locator('#share').click();
+  await check();
+  await page.locator('#look').click();
+  await check();
+  // Nothing may escape the check by being hidden the whole time.
+  expect(await all.evaluateAll((controls) => controls.filter((e) => !e.hasAttribute('data-checked')).map((e) => e.id || e.textContent)))
+    .toEqual([]);
 });

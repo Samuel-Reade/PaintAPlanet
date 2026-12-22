@@ -1,4 +1,6 @@
 import { BIOME } from '../sim/biomes.ts';
+import { windFrom } from '../sim/explain.ts';
+import type { Grid } from '../sim/grid.ts';
 import type { Climate } from '../sim/simulate.ts';
 
 export type Rgb = readonly [number, number, number];
@@ -39,7 +41,16 @@ const HEIGHT: readonly Stop[] = [
   [500, [196, 212, 96]], [1500, [226, 154, 70]], [3000, [160, 98, 74]], [5000, [250, 250, 250]],
 ];
 
-export type Layer = 'biome' | 'rainfall' | 'temperature' | 'height';
+const WIND: readonly Stop[] = [
+  [0, [240, 236, 246]], [2, [206, 196, 232]], [4, [166, 148, 216]], [6, [128, 98, 194]], [8, [92, 54, 160]], [10, [56, 24, 112]],
+];
+/** Flow grows a hundred-fold along a river, so this scale counts powers of ten. */
+const FLOW: readonly Stop[] = [
+  [0, [246, 230, 190]], [1, [226, 220, 176]], [2, [160, 210, 190]], [3, [84, 180, 212]], [4, [30, 112, 190]], [5, [22, 42, 118]],
+];
+
+/** The maps, in the order the simulation works them out, after the finished picture. */
+export type Layer = 'biome' | 'height' | 'temperature' | 'wind' | 'rainfall' | 'rivers';
 
 export interface LayerStyle {
   readonly label: string;
@@ -50,23 +61,52 @@ export interface LayerStyle {
 
 export const LAYERS: Readonly<Record<Layer, LayerStyle>> = {
   biome: { label: 'Biomes', legend: Object.values(BIOME_STYLE) },
+  height: { label: 'Elevation', legend: legendOf(HEIGHT), unit: 'metres above sea level' },
+  temperature: { label: 'Temperature', legend: legendOf(TEMPERATURE), unit: '°C, average over the year' },
+  wind: { label: 'Wind', legend: legendOf(WIND), unit: 'metres per second' },
   rainfall: { label: 'Rainfall', legend: legendOf(RAIN), unit: 'mm per year' },
-  temperature: { label: 'Temperature', legend: legendOf(TEMPERATURE), unit: '°C' },
-  height: { label: 'Elevation', legend: legendOf(HEIGHT), unit: 'metres' },
+  rivers: { label: 'River flow', legend: legendOf(FLOW, (power) => 10 ** power), unit: 'cubic metres per second' },
 };
 
+export function biomeStyle(biome: number): LegendEntry {
+  return BIOME_STYLE[biome]!;
+}
+
+/** What a map shows at one cell, in words, so that reading it never depends on colour. */
+export function readLayer(grid: Grid, climate: Climate, layer: Layer, cell: number, heightM: number): string {
+  const amount = (value: number, digits = 0): string =>
+    value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  switch (layer) {
+    case 'biome': return BIOME_STYLE[climate.biome[cell]!]!.label;
+    case 'height': return `${amount(heightM)} m`;
+    case 'temperature': return `${amount(climate.temperatureC[cell]!, 1)} °C`;
+    case 'wind': return `${amount(windSpeed(climate, cell), 1)} m/s from the ${windFrom(grid, climate, cell)}`;
+    case 'rainfall': return `${amount(climate.moisture.rainfallMm[cell]!)} mm per year`;
+    case 'rivers': return climate.ocean[cell] ? 'Sea' : `${amount(climate.hydrology.dischargeM3S[cell]!)} m³/s`;
+  }
+}
+
+function windSpeed(climate: Climate, cell: number): number {
+  const { velocity } = climate.wind;
+  return Math.hypot(velocity[3 * cell]!, velocity[3 * cell + 1]!, velocity[3 * cell + 2]!);
+}
+
 /** Two stops one unit apart are a jump, such as the shore, and share one entry. */
-function legendOf(stops: readonly Stop[]): LegendEntry[] {
+function legendOf(stops: readonly Stop[], amount?: (value: number) => number): LegendEntry[] {
   const entries: LegendEntry[] = [];
   stops.forEach(([value, color], i) => {
     const next = stops[i + 1], previous = stops[i - 1];
-    if (next && next[0] - value <= 1) return;
-    const label = value.toLocaleString('en');
-    entries.push(previous && value - previous[0] <= 1 ? { label, color, below: previous[1] } : { label, color });
+    if (!amount && next && next[0] - value <= 1) return;
+    const shown = amount ? amount(value) : value;
+    // Labels share one narrow row, so the longest numbers are shortened.
+    const label = shown >= 10_000 ? `${shown / 1000}k` : shown.toLocaleString('en');
+    entries.push(!amount && previous && value - previous[0] <= 1 ? { label, color, below: previous[1] } : { label, color });
   });
   return entries;
 }
 
+/** The sea on the river map, where it is only the place rivers end. */
+const QUIET_SEA: Rgb = [196, 204, 214];
 const SHALLOW_SEA: Rgb = [82, 200, 222];
 /** Depth at which the sea reaches its full colour, m. */
 const DEEP_SEA_M = 3500;
@@ -99,6 +139,10 @@ function cellColor(climate: Climate, layer: Layer, cell: number, heightM: number
     case 'rainfall': return ramp(RAIN, climate.moisture.rainfallMm[cell]!);
     case 'temperature': return ramp(TEMPERATURE, climate.temperatureC[cell]!);
     case 'height': return ramp(HEIGHT, heightM);
+    case 'wind': return ramp(WIND, windSpeed(climate, cell));
+    case 'rivers': return climate.ocean[cell]
+      ? QUIET_SEA
+      : ramp(FLOW, Math.log10(Math.max(1, climate.hydrology.dischargeM3S[cell]!)));
   }
 }
 

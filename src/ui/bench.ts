@@ -1,6 +1,7 @@
 import { LAYERS, type Layer, type LegendEntry, type Rgb } from '../render/palette.ts';
 import { BRUSH } from '../sim/constants.ts';
-import type { Brush, Tool, WorldSettings } from '../sim/world.ts';
+import { SETTING_LIMITS, type Brush, type Tool, type WorldSettings } from '../sim/world.ts';
+import { find } from './find.ts';
 
 export interface BenchActions {
   /** A slider is moving; try the value without committing to it. */
@@ -20,12 +21,6 @@ export interface BenchActions {
 
 const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth'];
 
-function find<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`index.html is missing #${id}`);
-  return element as T;
-}
-
 /** The controls around the planet. Holds the brush; everything else is told. */
 export class Bench {
   private readonly actions: BenchActions;
@@ -37,12 +32,16 @@ export class Bench {
   private readonly undo = find<HTMLButtonElement>('undo');
   private readonly redo = find<HTMLButtonElement>('redo');
   private readonly hintLine = find('hint');
+  private readonly reading = find('reading');
 
   constructor(actions: BenchActions) {
     this.actions = actions;
     this.size.min = String(BRUSH.minRadius);
     this.size.max = String(BRUSH.maxRadius);
     this.strength.max = String(BRUSH.maxStrength);
+    for (const [slider, limits] of [[this.sea, SETTING_LIMITS.seaLevelM], [this.warmth, SETTING_LIMITS.warmthC]] as const) {
+      Object.assign(slider, { min: String(limits.min), max: String(limits.max), step: String(limits.step) });
+    }
     for (const slider of [this.size, this.strength]) fill(slider);
     find('layer').append(...(Object.keys(LAYERS) as Layer[]).map(layerChoice));
     // On small screens the planet matters more than the settings.
@@ -63,9 +62,7 @@ export class Bench {
     this.undo.addEventListener('click', () => actions.undo());
     this.redo.addEventListener('click', () => actions.redo());
     find('layer').addEventListener('change', (event) => {
-      const layer = (event.target as HTMLInputElement).value as Layer;
-      this.showLegend(layer);
-      actions.chooseLayer(layer);
+      this.chooseLayer((event.target as HTMLInputElement).value as Layer);
     });
     const wind = find<HTMLInputElement>('wind'), clouds = find<HTMLInputElement>('clouds');
     wind.addEventListener('change', () => actions.showWind(wind.checked));
@@ -89,6 +86,18 @@ export class Bench {
     find('warmth-value').textContent = `${signed(settings.warmthC)} °C`;
     this.undo.disabled = !canUndo;
     this.redo.disabled = !canRedo;
+  }
+
+  /** Switches the map, from the picker or from elsewhere. */
+  chooseLayer(layer: Layer): void {
+    document.querySelector<HTMLInputElement>(`#layer input[value="${layer}"]`)!.checked = true;
+    this.showLegend(layer);
+    this.actions.chooseLayer(layer);
+  }
+
+  /** Puts the value under the brush into words, below the colour key. */
+  read(text: string): void {
+    if (this.reading.textContent !== text) this.reading.textContent = text;
   }
 
   /** Shows one line of advice, or none. */

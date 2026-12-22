@@ -1,14 +1,24 @@
 import { Session } from './app/session.ts';
+import { readEarth } from './earth/earth.ts';
+import earthUrl from './earth/elevation.bin?url';
 import { Globe } from './render/globe.ts';
+import { LAYERS, readLayer, type Layer } from './render/palette.ts';
+import { encodeWorld, WorldFormatError } from './share/codec.ts';
+import { linkTo, worldInFile, worldInFragment } from './share/link.ts';
 import { BRUSH, GRID_LEVEL } from './sim/constants.ts';
-import { getGrid } from './sim/grid.ts';
+import { describePlace } from './sim/explain.ts';
+import { getGrid, nearestCell } from './sim/grid.ts';
 import { findOcean } from './sim/ocean.ts';
 import { findRidgeSite } from './sim/scenarios.ts';
 import type { Climate } from './sim/simulate.ts';
-import { DEFAULT_SETTINGS, type Tool } from './sim/world.ts';
+import { DEFAULT_SETTINGS, EARTH_SEED, type Tool, type World } from './sim/world.ts';
 import { Bench } from './ui/bench.ts';
+import { makeWayForPanel, smallScreen } from './ui/find.ts';
 import { Gestures, listen } from './ui/gestures.ts';
 import { Keyboard } from './ui/keyboard.ts';
+import { Lab } from './ui/lab.ts';
+import { PlaceCard } from './ui/placeCard.ts';
+import { ShareBox } from './ui/shareBox.ts';
 import { ClimateScheduler, type WorkerLike } from './worker/scheduler.ts';
 
 /** Picked by hand from 60 because its largest continent starts out green. */
@@ -20,6 +30,9 @@ const KEYBOARD_LINGER_MS = 200;
 const TURN_HINT = window.matchMedia('(pointer: coarse)').matches
   ? 'Use two fingers to turn the planet.'
   : 'Drag the background, or right-drag, to turn the planet.';
+const TAP_HINT = `${window.matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} any place to see why it looks that way.`;
+/** Where to look first on Earth: the Sahara and Europe. */
+const EARTH_VIEW = [0.2, 0.42, 0.88] as const;
 
 // Phones get a quarter of the cells, which keeps them quick.
 const isPhone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
@@ -31,7 +44,23 @@ const globe = new Globe(canvas, grid, {
   reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   light: isPhone,
 });
-const session = new Session(grid, OPENING_SEED, DEFAULT_SETTINGS);
+
+/** The world in the page's address, if there is one, and what is wrong with it if not. */
+function readAddress(): { world?: World; problem?: string } {
+  try {
+    const world = worldInFragment(location.hash);
+    return world ? { world } : {};
+  } catch (error) {
+    if (!(error instanceof WorldFormatError)) throw error;
+    return { problem: error.message };
+  }
+}
+const address = readAddress();
+// Earth's terrain has to be fetched first, so that world opens a moment later.
+const opening = address.world && address.world.seed !== EARTH_SEED ? address.world : undefined;
+const session = new Session(
+  grid, opening?.seed ?? OPENING_SEED, opening?.settings ?? DEFAULT_SETTINGS, opening?.strokes,
+);
 
 let climate: Climate | undefined;
 const scheduler = new ClimateScheduler({
@@ -39,6 +68,7 @@ const scheduler = new ClimateScheduler({
   onClimate: (latest) => {
     climate = latest;
     globe.setClimate(latest, session.isSculpting);
+    describePin();
   },
   onSettled: (settled) => {
     document.documentElement.dataset.climate = settled ? 'settled' : 'working';
@@ -53,6 +83,7 @@ let change: 'none' | 'live' | 'done' = 'done';
 function settle(): void {
   change = 'done';
   bench.show(session.settings, session.canUndo, session.canRedo);
+  shareBox.close();
 }
 
 function faceMainland(glide: boolean): void {
@@ -60,6 +91,56 @@ function faceMainland(glide: boolean): void {
   const ocean = findOcean(grid, session.elevationM.map((e) => e - seaLevelM));
   globe.orbit.face(...findRidgeSite(grid, ocean, spin).origin, glide);
 }
+
+/** Replaces the world with one from a link, a file or the Earth button. */
+async function openWorld(world: World): Promise<void> {
+  if (world.seed === EARTH_SEED && !session.earthM) {
+    const reply = await fetch(earthUrl);
+    if (!reply.ok) throw new Error(`Earth's terrain could not be loaded (${reply.status}).`);
+    session.earthM = readEarth(await reply.arrayBuffer(), grid);
+  }
+  session.open(world);
+  dropPin();
+  settle();
+  if (world.seed === EARTH_SEED) globe.orbit.face(...EARTH_VIEW, true);
+  else faceMainland(true);
+}
+
+/** Opens a world and tells the visitor if that is not possible. */
+async function tryToOpen(find: () => World | Promise<World>): Promise<void> {
+  try {
+    await openWorld(await find());
+    bench.hint('');
+  } catch (error) {
+    console.warn(error);
+    bench.hint(error instanceof WorldFormatError ? error.message : 'That world could not be loaded. Check your connection and try again.');
+  }
+}
+
+/** The map on display. */
+let layer: Layer = 'biome';
+/** The place the visitor asked about, if any. */
+let pin: { readonly at: readonly [number, number, number]; readonly cell: number } | undefined;
+
+function askAbout(at: readonly [number, number, number] | null): void {
+  if (!at) return;
+  pin = { at, cell: nearestCell(grid, ...at) };
+  makeWayForPanel();
+  describePin();
+  if (!hasAsked) bench.hint('');
+  hasAsked = true;
+}
+
+function describePin(): void {
+  if (pin && climate) card.show(describePlace(grid, climate, pin.cell));
+}
+
+function dropPin(): void {
+  pin = undefined;
+  card.hide();
+}
+
+const card = new PlaceCard(dropPin);
 
 const bench = new Bench({
   draft: (settings) => {
@@ -78,6 +159,7 @@ const bench = new Bench({
   },
   newWorld: () => {
     session.newWorld(1 + Math.floor(Math.random() * 999_999));
+    dropPin();
     settle();
     faceMainland(true);
   },
@@ -87,10 +169,28 @@ const bench = new Bench({
   redo: () => {
     if (session.redo()) settle();
   },
-  chooseLayer: (layer) => globe.setLayer(layer),
+  chooseLayer: (chosen) => {
+    layer = chosen;
+    globe.setLayer(chosen);
+  },
   showWind: (visible) => { globe.windVisible = visible; },
   showClouds: (visible) => { globe.cloudsVisible = visible; },
   brushChanged: () => refreshCursor(),
+});
+
+const shareBox = new ShareBox({
+  link: () => linkTo(session.world, location.href),
+  file: () => ({
+    name: `pocket-planet-${session.world.seed === EARTH_SEED ? 'earth' : session.world.seed}.planet`,
+    bytes: encodeWorld(session.world),
+  }),
+  openFile: (file) => void tryToOpen(() => worldInFile(file)),
+});
+
+new Lab({
+  chooseLayer: (chosen) => bench.chooseLayer(chosen),
+  openEarth: () => void tryToOpen(() => ({ seed: EARTH_SEED, settings: DEFAULT_SETTINGS, strokes: [] })),
+  resized: () => makeSpace(),
 });
 
 /** Where the brush outline sits: under the pointer, at the centre, or nowhere. */
@@ -100,9 +200,17 @@ function refreshCursor(): void {
   const at = cursor === null ? null : cursor === 'center' ? globe.orbit.center : globe.pick(cursor.x, cursor.y);
   const { tool, radius } = bench.brush;
   globe.setCursor(at, radius * BRUSH.radiusStepKm, CURSOR_COLOR[tool]);
+  // Without a pointer on the planet, read the place that was asked about.
+  const cell = at ? nearestCell(grid, ...at) : pin?.cell;
+  if (climate && cell !== undefined) {
+    const height = session.elevationM[cell]! - session.settings.seaLevelM;
+    bench.read(`${at ? 'Under the brush' : 'At the pin'}: ${readLayer(grid, climate, layer, cell, height)}`);
+  } else {
+    bench.read(`${LAYERS[layer].label}: point at the planet to read it`);
+  }
 }
 
-let hasSculpted = false;
+let hasSculpted = false, hasTurned = false, hasAsked = false;
 
 function beginStroke(): void {
   session.beginStroke(bench.brush);
@@ -122,7 +230,8 @@ function moveStroke(x: number, y: number): void {
 }
 
 function noticeTurn(): void {
-  if (hasSculpted) bench.hint('');
+  if (hasSculpted && !hasTurned) bench.hint(hasAsked ? '' : TAP_HINT);
+  hasTurned = hasSculpted;
 }
 
 const gestures = new Gestures({
@@ -151,8 +260,7 @@ const gestures = new Gestures({
   },
   turnRelease: (vx, vy) => globe.orbit.release(vx, vy, globe.viewHeight),
   zoom: (factor) => globe.orbit.zoom(factor),
-  // Reserved for the place card in milestone 4.
-  tap: () => {},
+  tap: (x, y) => askAbout(globe.pick(x, y)),
 });
 listen(canvas, gestures, (factor) => globe.orbit.zoom(factor));
 
@@ -186,6 +294,10 @@ const keyboard = new Keyboard(canvas, {
     }
   },
   strokeEnd: finishStroke,
+  inspect: () => askAbout(globe.orbit.center),
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') dropPin();
 });
 canvas.addEventListener('focus', () => {
   if (canvas.matches(':focus-visible')) cursor = 'center';
@@ -206,21 +318,33 @@ function frame(now: number): void {
   }
   refreshCursor();
   globe.render(seconds);
+  if (pin) card.follow(globe.locate(pin.at));
   requestAnimationFrame(frame);
 }
 
-// The planet sits in the space above the brush tray.
-const tray = document.querySelector<HTMLElement>('#brush')!;
-const makeSpace = (): void => {
-  globe.coveredPixels = Math.max(0, canvas.offsetTop + canvas.clientHeight - tray.offsetTop);
-};
-new ResizeObserver(makeSpace).observe(tray);
+// The planet sits in the space above the brush tray, or above the lab on phones.
+const tray = document.querySelector<HTMLElement>('#brush')!, lab = document.querySelector<HTMLElement>('#lab')!;
+function makeSpace(): void {
+  const isSheet = !lab.hidden && smallScreen.matches;
+  const top = isSheet ? Math.min(tray.offsetTop, lab.offsetTop) : tray.offsetTop;
+  globe.coveredPixels = Math.max(0, canvas.offsetTop + canvas.clientHeight - top);
+  document.documentElement.style.setProperty('--covered', `${window.innerHeight - top}px`);
+}
+const spaceWatch = new ResizeObserver(makeSpace);
+for (const panel of [tray, lab]) spaceWatch.observe(panel);
 window.addEventListener('resize', makeSpace);
 makeSpace();
 
 settle();
 faceMainland(false);
 globe.orbit.idle();
+if (address.problem) bench.hint(`${address.problem} Here is a fresh planet instead.`);
+else if (address.world && !opening) void tryToOpen(() => address.world!);
+window.addEventListener('hashchange', () => {
+  const { world, problem } = readAddress();
+  if (world) void tryToOpen(() => world);
+  else if (problem) bench.hint(problem);
+});
 for (const type of ['pointerdown', 'keydown'] as const) canvas.addEventListener(type, () => globe.orbit.rest(), true);
 requestAnimationFrame(frame);
 

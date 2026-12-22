@@ -80,7 +80,7 @@ function settle(grid: Grid, ground: Ground, moisture: Moisture): Climate {
 }
 
 /** Coarse cells are the first cells of the finer grid; blend in their ring. */
-function averageDown(grid: Grid, coarse: Grid, field: Float32Array): Float32Array {
+export function averageDown(grid: Grid, coarse: Grid, field: Float32Array): Float32Array {
   const out = new Float32Array(coarse.cellCount);
   for (let i = 0; i < coarse.cellCount; i++) {
     let sum = field[i]!, weight = 1;

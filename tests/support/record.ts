@@ -4,6 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 export interface Measurement {
   /** Row in the build spec's acceptance table. */
   readonly test: number;
+  /** Shown instead of the number, for checks outside that table. */
+  readonly label?: string;
   readonly title: string;
   readonly target: string;
   readonly measured: string;

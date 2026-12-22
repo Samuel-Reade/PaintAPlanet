@@ -5,6 +5,8 @@ export interface KeyboardActions {
   /** Called every frame while Space is held. */
   strokeContinue(time: number): void;
   strokeEnd(): void;
+  /** Asks about the place at the centre. */
+  inspect(): void;
 }
 
 /** Radians per second while an arrow key is held. */
@@ -36,6 +38,7 @@ export class Keyboard {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === '+' || event.key === '=') this.actions.zoom(ZOOM_STEP);
     else if (event.key === '-') this.actions.zoom(1 / ZOOM_STEP);
+    else if (event.key === 'Enter') this.actions.inspect();
     else if (event.key === ' ' || event.key.startsWith('Arrow')) {
       if (event.key === ' ' && !this.held.has(' ')) this.actions.strokeStart();
       this.held.add(event.key);

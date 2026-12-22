@@ -56,6 +56,7 @@ export class Globe {
   private fadeSeconds = FADE_SECONDS;
   private climate: Climate | undefined;
   private layer: Layer = 'biome';
+  private windWanted = true;
   /** Pixels at the bottom of the canvas that the brush tray covers. */
   private covered = 0;
 
@@ -133,7 +134,8 @@ export class Globe {
   }
 
   set windVisible(visible: boolean) {
-    this.wind.visible = visible;
+    this.windWanted = visible;
+    this.wind.visible = visible || this.layer === 'wind';
   }
 
   /** Shows new ground straight away, keeping the last known climate. */
@@ -174,6 +176,7 @@ export class Globe {
     this.layer = layer;
     // Trees and clouds would cover the numbers on the other maps.
     this.scenery.group.visible = layer === 'biome';
+    this.windVisible = this.windWanted;
     this.repaint();
   }
 
@@ -198,6 +201,19 @@ export class Globe {
     }
     hit.normalize();
     return [hit.x, hit.y, hit.z];
+  }
+
+  /** Where a place appears on screen, CSS pixels, and whether it faces the camera. */
+  locate(at: readonly [number, number, number]): { x: number; y: number; visible: boolean } {
+    const { camera, canvas } = this;
+    const cell = nearestCell(this.grid, ...at);
+    const spot = new THREE.Vector3(...at).multiplyScalar(1 + this.textures.lift[cell]!);
+    // Ground is in sight if it lies on the camera's side of the horizon.
+    const visible = spot.dot(camera.position) > 1;
+    camera.updateMatrixWorld();
+    spot.project(camera);
+    const { clientWidth, clientHeight } = canvas;
+    return { x: ((spot.x + 1) / 2) * clientWidth, y: ((1 - spot.y) / 2) * clientHeight, visible };
   }
 
   /** Draws the brush outline around a place, or hides it. */

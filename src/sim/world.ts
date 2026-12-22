@@ -11,6 +11,15 @@ export interface WorldSettings {
 
 export const DEFAULT_SETTINGS: WorldSettings = { seaLevelM: 0, warmthC: 0, spin: 1 };
 
+/** How far each setting may go, and the steps its slider moves in. */
+export const SETTING_LIMITS = {
+  seaLevelM: { min: -1000, max: 1000, step: 50 },
+  warmthC: { min: -10, max: 10, step: 0.5 },
+} as const;
+
+/** This seed stands for the real Earth instead of generated land. */
+export const EARTH_SEED = 0;
+
 export type Tool = 'raise' | 'lower' | 'smooth';
 
 export interface Brush {
@@ -28,6 +37,7 @@ export interface Stroke extends Brush {
 }
 
 export interface World {
+  /** Which land to start from: a generated planet, or EARTH_SEED. */
   readonly seed: number;
   readonly settings: WorldSettings;
   readonly strokes: readonly Stroke[];

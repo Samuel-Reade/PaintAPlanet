@@ -38,8 +38,12 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 }
 #hint.gone { opacity: 0; }
 
-/* Shared by both panels. */
-#brush, #world {
+/* Shared by all panels. */
+[hidden] { display: none !important; }
+h2, h3, p, dl, dd { margin: 0; }
+h2 { font-size: 15px; font-weight: 600; }
+h3 { font-size: 14px; font-weight: 600; }
+#brush, #world, #lab, #place {
   position: fixed; color: var(--ink); background: var(--panel); border: 3px solid var(--outline); box-shadow: 0 5px 0 var(--outline);
   user-select: none; -webkit-user-select: none;
 }
@@ -129,6 +133,16 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .pair button { padding: 0 4px; font-size: 13px; font-weight: 500; }
 
+/* A round button in a panel's corner. The hit area is larger than it looks. */
+.close { flex: none; width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-soft); }
+.close .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+
+#share-box { display: grid; gap: 8px; font-size: 13px; }
+#share-link {
+  width: 100%; min-height: 32px; padding: 0 9px; border: 1px solid var(--edge); border-radius: 9px; background: var(--fill);
+  color: var(--ink-soft); font-size: 12px; text-overflow: ellipsis; user-select: text; -webkit-user-select: text;
+}
+
 /* These two run from minus to plus, so they fill outward from a mark at zero. */
 #sea { --low: #cf8f2e; --high: #2b86bd; }
 #warmth { --low: #3f86cf; --high: #dd5a22; }
@@ -161,6 +175,8 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 #legend.scale::after { content: attr(data-unit); position: absolute; inset: auto 0 0; text-align: center; color: var(--ink-soft); }
 #legend.scale li { display: flex; justify-content: center; width: 0; white-space: nowrap; font-size: 11px; }
 
+#reading { min-height: 18px; margin-top: 8px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .switches { display: grid; gap: 8px; }
 .switch { display: flex; align-items: center; justify-content: space-between; min-height: 24px; cursor: pointer; }
 .switch input {
@@ -174,6 +190,49 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 .switch input:checked { background: var(--ink); }
 .switch input:checked::before { transform: translateX(16px); background: var(--on-ink); }
 
+/* The lab: every step of the simulation, with its map. */
+#lab {
+  top: 16px; left: 16px; width: 290px; max-height: calc(100% - 32px); overflow: auto; scrollbar-width: thin;
+  display: grid; gap: 12px; padding: 10px 16px 16px; border-radius: 18px; font-size: 13px;
+}
+#lab header { display: flex; align-items: center; justify-content: space-between; margin-right: -8px; }
+#lab > p { color: var(--ink-soft); }
+#lab h3 { padding-top: 12px; border-top: 1px solid var(--edge); }
+/* Stays in sight while the steps scroll under it. The shadow hides them around its edges. */
+#lab-key {
+  position: sticky; top: 0; z-index: 1; padding: 10px 12px; border-radius: 12px; background: #e2d9c7; box-shadow: 0 0 0 12px var(--panel);
+}
+#steps details { scroll-margin: 116px 0 16px; border-top: 1px solid var(--edge); }
+#steps summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 34px; font-weight: 600; cursor: pointer; list-style: none;
+}
+#steps summary::-webkit-details-marker { display: none; }
+#steps summary::after {
+  content: ""; width: 6px; height: 6px; margin: -3px 4px 0 0; border: solid var(--ink-soft); border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg); transition: transform 180ms var(--ease-out);
+}
+#steps [open] summary::after { transform: translateY(3px) rotate(225deg); }
+#steps p { padding-bottom: 11px; color: var(--ink-soft); }
+
+/* The place card follows its pin: see placeCard.ts. */
+#place { top: 0; left: 0; width: 236px; padding: 11px 14px 13px; border-radius: 16px; font-size: 13px; }
+#place h2 { position: relative; padding: 4px 30px 4px 22px; }
+#place h2::before, #place h2::after {
+  content: ""; position: absolute; left: 0; top: calc(50% - 8px); width: 14px; height: 16px; background: var(--outline);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+#place h2::after { background: var(--swatch); transform: scale(0.84); }
+#place .close { position: absolute; top: 9px; right: 7px; }
+#place dl { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 3px 12px; margin: 6px 0 9px; }
+#place dt { color: var(--ink-soft); }
+#place dd { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+#pin {
+  position: fixed; top: -9px; left: -9px; width: 18px; height: 18px; border: 3px solid var(--outline); border-radius: 50%;
+  background: radial-gradient(circle, var(--outline) 0 2px, #fff8ea 2.6px); pointer-events: none; transition: opacity 140ms;
+}
+/* The place is on the far side of the planet. */
+#pin.behind { opacity: 0; }
+
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled), #history button:hover:not(:disabled) { background: var(--fill-hover); }
   #tools label:hover:not(:has(:checked)), #layer label:hover:not(:has(:checked)) { color: var(--ink); }
@@ -181,13 +240,21 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   input[type="range"]:hover:not(:active)::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
 }
 @media (pointer: coarse) {
+  .close { width: 44px; min-height: 44px; }
+  #place .close { top: 2px; right: 1px; }
+  #steps summary { min-height: 44px; }
   input[type="range"] { --thumb: 22px; height: 32px; }
   #layer label { min-height: 40px; }
   .switch { min-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  button, #tools::before, #spin .icon, #world summary::after, .switch input::before { transition-property: background-color, color; }
+  button, #tools::before, #spin .icon, #world summary::after, #steps summary::after, .switch input::before { transition-property: background-color, color; }
   button:active:not(:disabled) { transform: none; }
+}
+
+/* Wide enough for the World panel to reach down beside the tray. */
+@media (min-width: 1240px) {
+  #world { max-height: calc(100% - 32px); }
 }
 
 /* No room above the planet, so the hint moves to the corner. */
@@ -206,5 +273,13 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   #history button { flex: 1; }
   #history button:not(:disabled) { background: var(--fill); }
   #history span { display: inline; }
-  #world { top: calc(8px + env(safe-area-inset-top)); right: 8px; max-height: max(60%, 100% - 216px); }
+  #world { z-index: 2; top: calc(8px + env(safe-area-inset-top)); right: 8px; max-height: max(60%, 100% - 216px); }
+  /* The lab rises over the tray, and the card docks above whichever is up. */
+  #lab {
+    z-index: 2; top: auto; bottom: 0; left: 0; right: 0; width: auto; height: 46%; max-height: none; align-content: start;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom)); border-width: 3px 0 0; box-shadow: none; border-radius: 22px 22px 0 0;
+  }
+  #place { z-index: 1; top: auto; bottom: calc(var(--covered, 200px) + 14px); left: 10px; right: 10px; width: auto; }
+  /* One panel at a time. In the lab, the reading under the key covers the pinned place. */
+  #world[open] ~ #place, #lab:not([hidden]) ~ #place { display: none; }
 }

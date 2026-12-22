@@ -19,7 +19,7 @@ const lines = [
   '',
   '| # | Requirement | Target | Measured | Result |',
   '|---|---|---|---|---|',
-  ...rows.map((r) => `| ${Number.isInteger(r.test) ? r.test : 'extra'} | ${r.title} | ${r.target} | ${r.measured} | ${r.passed ? 'Pass' : '**Fail**'} |`),
+  ...rows.map((r) => `| ${r.label ?? (Number.isInteger(r.test) ? r.test : 'extra')} | ${r.title} | ${r.target} | ${r.measured} | ${r.passed ? 'Pass' : '**Fail**'} |`),
   '',
 ];
 const docs = new URL('../docs/', import.meta.url);

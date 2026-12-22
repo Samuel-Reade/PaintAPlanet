@@ -1,9 +1,9 @@
-import { StrokeApplier } from '../sim/brush.ts';
+import { applyStroke, StrokeApplier } from '../sim/brush.ts';
 import { BRUSH, PLANET_RADIUS_KM } from '../sim/constants.ts';
 import { decodeDirection, encodeDirection } from '../sim/direction.ts';
 import type { Grid } from '../sim/grid.ts';
 import { seededElevation, seededRuggedness } from '../sim/terrain.ts';
-import type { Brush, Stroke, World, WorldSettings } from '../sim/world.ts';
+import { EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
 
 /** The spec asks for 30. A step costs one elevation field, about 160 KB. */
 export const HISTORY_LIMIT = 100;
@@ -32,10 +32,12 @@ export class Session {
   private present: Moment;
   private sculpting: Sculpting | undefined;
   private draftSettings: WorldSettings | undefined;
+  /** The real Earth's terrain, m. Set before opening a world that starts from it. */
+  earthM: Float32Array | undefined;
 
-  constructor(grid: Grid, seed: number, settings: WorldSettings) {
+  constructor(grid: Grid, seed: number, settings: WorldSettings, strokes: readonly Stroke[] = []) {
     this.grid = grid;
-    this.present = this.createMoment(seed, settings);
+    this.present = this.createMoment({ seed, settings, strokes });
   }
 
   get world(): World {
@@ -136,8 +138,13 @@ export class Session {
   }
 
   newWorld(seed: number): void {
+    this.open({ seed, settings: this.present.settings, strokes: [] });
+  }
+
+  /** Replaces everything with another world, as one undo step. */
+  open(world: World): void {
     this.abandonUnfinished();
-    this.commit(this.createMoment(seed, this.present.settings));
+    this.commit(this.createMoment(world));
   }
 
   undo(): boolean {
@@ -170,12 +177,16 @@ export class Session {
     this.present = next;
   }
 
-  private createMoment(seed: number, settings: WorldSettings): Moment {
-    return {
-      seed, settings, strokes: [],
-      elevationM: seededElevation(this.grid, seed),
-      ruggedness: seededRuggedness(this.grid, seed),
-    };
+  private createMoment({ seed, settings, strokes }: World): Moment {
+    const elevationM = seed === EARTH_SEED ? this.requireEarth().slice() : seededElevation(this.grid, seed);
+    const ruggedness = seededRuggedness(this.grid, seed);
+    for (const stroke of strokes) applyStroke(this.grid, elevationM, ruggedness, stroke);
+    return { seed, settings, strokes, elevationM, ruggedness };
+  }
+
+  private requireEarth(): Float32Array {
+    if (!this.earthM) throw new Error('Earth was opened before its terrain was loaded.');
+    return this.earthM;
   }
 
   private applierFor(brush: Brush, elevationM: Float32Array): StrokeApplier {

@@ -20,10 +20,9 @@ test('the same seed and edits give bit-identical results', async () => {
   const identical = new Set(digests).size === 1;
   record('6-determinism', {
     test: 6,
-    title: 'Determinism',
+    title: 'Determinism in Node',
     target: 'identical results on the same machine and runtime',
-    measured: `${digests.length} runs in 3 Node processes, ${new Set(digests).size} distinct digest of all output fields `
-      + '(browser check comes with the browser tests)',
+    measured: `${digests.length} runs in 3 Node processes, ${new Set(digests).size} distinct digest of all output fields`,
     passed: identical,
   });
   expect(identical).toBe(true);
