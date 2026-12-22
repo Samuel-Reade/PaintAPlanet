@@ -55,7 +55,23 @@ export interface Stroke extends Brush {
   readonly points: readonly number[];
 }
 
+/** Longest name for a planet, in UTF-16 units, as an input's maxlength counts. */
+export const MAX_NAME_LENGTH = 40;
+
+/** A name as it is kept: one line, without stray spaces or invisible characters that reorder text. */
+export function cleanName(text: string): string {
+  const line = text.replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, '').trim();
+  let name = '';
+  for (const character of line) {
+    if (name.length + character.length > MAX_NAME_LENGTH) break;
+    name += character;
+  }
+  return name.trim();
+}
+
 export interface World {
+  /** What the visitor calls the planet. Left out if it has no name. */
+  readonly name?: string;
   /** Which land to start from: a generated planet, EARTH_SEED or OCEAN_SEED. */
   readonly seed: number;
   readonly settings: WorldSettings;

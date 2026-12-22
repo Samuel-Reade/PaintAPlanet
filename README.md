@@ -29,7 +29,7 @@ A few things worth trying:
 
 - **Click anywhere** to see why that spot is wet, dry, hot or cold.
 - **Natural**, under Map, shows your planet as it might look from space.
-- **Share** gives you a link with the whole world packed inside it.
+- **Share** gives you a link with the whole world packed inside it, and its name if you gave it one.
 - **Look inside** shows each step of the climate, and can load the real Earth.
 
 ## How it works

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { FORMAT_VERSION } from '../../src/share/codec.ts';
 import { withChecksum } from '../support/checksum.ts';
 import { record } from '../support/record.ts';
 import { ENGINES, launch, type Engine } from './engines.ts';
@@ -149,6 +150,52 @@ test('the share button copies the link it shows', async ({ page, context }) => {
   expect(errors).toEqual([]);
 });
 
+test('a planet takes its name along in links and files', async ({ page, browser }) => {
+  const errors = await openPlanet(page);
+  const name = page.locator('#planet-name');
+  await page.locator('#share').click();
+  await name.click();
+  // Digits and brackets are also shortcuts for the brush.
+  await page.keyboard.type('Zorb [3]');
+  await expect(page.locator('#share-box')).toBeHidden();
+  await expect(page.locator('#tools [value="land"]')).toBeChecked();
+  // Straight to the button, without Enter.
+  const link = await shareLink(page);
+  await expect(page).toHaveTitle('Zorb [3] · Paint A Planet');
+  const download = page.waitForEvent('download');
+  await page.locator('#save-file').click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('paint-a-planet-Zorb-3.planet');
+
+  const guest = await (await browser.newContext()).newPage();
+  await openPlanet(guest, link);
+  await expect(guest.locator('#planet-name')).toHaveValue('Zorb [3]');
+  await expect(guest.locator('#hint')).toHaveText('Welcome to Zorb [3].');
+  await expect(guest).toHaveTitle('Zorb [3] · Paint A Planet');
+  // Another planet starts without a name, and undo brings the old one back.
+  await guest.locator('#new-world').click();
+  await expect(guest.locator('#planet-name')).toHaveValue('');
+  await expect(guest).toHaveTitle('Paint A Planet');
+  await guest.locator('#undo').click();
+  await expect(guest.locator('#planet-name')).toHaveValue('Zorb [3]');
+  await guest.context().close();
+
+  await name.fill('Other');
+  await name.press('Enter');
+  await expect(name).not.toBeFocused();
+  await page.locator('#undo').click();
+  await expect(name).toHaveValue('Zorb [3]');
+  await page.locator('#new-world').click();
+  await page.locator('#file').setInputFiles(await saved.path());
+  await expect(name).toHaveValue('Zorb [3]');
+  // A drag that takes the focus from the field keeps both the name and the stroke.
+  await name.fill('Last');
+  await drag(page, LAND.x, LAND.y, 10, 90);
+  await expect(page).toHaveTitle('Last · Paint A Planet');
+  expect((await readState(page)).strokes).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 test('without clipboard access the link is there to copy by hand', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) } });
@@ -204,7 +251,7 @@ test('bad links and files get a friendly message and a working planet', async ({
   const good = new URL(await shareLink(page)).hash;
   const fresh = await readState(page);
   const middle = Math.floor(good.length / 2);
-  const newer = withChecksum(Uint8Array.from([3, ...Buffer.from(good.slice(7), 'base64url').subarray(1, -2)]));
+  const newer = withChecksum(Uint8Array.from([FORMAT_VERSION + 1, ...Buffer.from(good.slice(7), 'base64url').subarray(1, -2)]));
   for (const [name, fragment, message] of [
     ['cut short', good.slice(0, -4), 'damaged or incomplete'],
     ['one letter changed', good.slice(0, middle) + (good[middle] === 'A' ? 'B' : 'A') + good.slice(middle + 1), 'damaged or incomplete'],

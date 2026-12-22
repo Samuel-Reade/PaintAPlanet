@@ -263,7 +263,7 @@ test('every control can be reached and seen with the keyboard alone', async ({ p
   }
   expect(unmarked).toEqual([]);
   expect([...seen].sort()).toEqual([
-    'globe', 'tool', 'size', 'strength', 'World', 'sea', 'warmth', 'spin', 'living', 'blank-world', 'new-world', 'share', 'look', 'share-link', 'save-file', 'open-file',
+    'globe', 'tool', 'size', 'strength', 'World', 'planet-name', 'sea', 'warmth', 'spin', 'living', 'blank-world', 'new-world', 'share', 'look', 'share-link', 'save-file', 'open-file',
     'layer', 'clouds', 'wind', 'sound', 'close-lab', '1. Elevation', '2. Ocean', '3. Temperature', '4. Wind', '5. Moisture and rain',
     '6. Rivers and lakes', '7. Biomes', '8. Growth', 'earth', 'close-place',
     // The key to the biomes, where each one can be picked.

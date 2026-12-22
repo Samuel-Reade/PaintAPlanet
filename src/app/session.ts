@@ -4,7 +4,7 @@ import { decodeDirection, encodeDirection } from '../sim/direction.ts';
 import { copyDrawing, emptyDrawing, type Drawing } from '../sim/drawing.ts';
 import type { Grid } from '../sim/grid.ts';
 import { seededElevation, seededRuggedness } from '../sim/terrain.ts';
-import { draws, EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
+import { cleanName, draws, EARTH_SEED, type Brush, type Stroke, type World, type WorldSettings } from '../sim/world.ts';
 
 /** The spec asks for 30. A step costs one elevation field and one drawing, about 280 KB. */
 export const HISTORY_LIMIT = 100;
@@ -38,14 +38,14 @@ export class Session {
   /** The real Earth's terrain, m. Set before opening a world that starts from it. */
   earthM: Float32Array | undefined;
 
-  constructor(grid: Grid, seed: number, settings: WorldSettings, strokes: readonly Stroke[] = []) {
+  constructor(grid: Grid, seed: number, settings: WorldSettings, strokes: readonly Stroke[] = [], name = '') {
     this.grid = grid;
-    this.present = this.createMoment({ seed, settings, strokes });
+    this.present = this.createMoment({ name, seed, settings, strokes });
   }
 
   get world(): World {
-    const { seed, strokes } = this.present;
-    return { seed, strokes, settings: this.settings };
+    const { name, seed, strokes } = this.present;
+    return { ...(name && { name }), seed, strokes, settings: this.settings };
   }
 
   get settings(): WorldSettings {
@@ -152,6 +152,12 @@ export class Session {
     if (!same) this.commit({ ...this.present, settings });
   }
 
+  /** Names the planet as an undo step, if the name differs. A stroke in progress goes on. */
+  rename(text: string): void {
+    const name = cleanName(text);
+    if (name !== (this.present.name ?? '')) this.commit({ ...this.present, name });
+  }
+
   newWorld(seed: number): void {
     this.open({ seed, settings: this.present.settings, strokes: [] });
   }
@@ -192,11 +198,11 @@ export class Session {
     this.present = next;
   }
 
-  private createMoment({ seed, settings, strokes }: World): Moment {
+  private createMoment({ name = '', seed, settings, strokes }: World): Moment {
     const elevationM = seed === EARTH_SEED ? this.requireEarth().slice() : seededElevation(this.grid, seed);
     const ruggedness = seededRuggedness(this.grid, seed), drawing = emptyDrawing(this.grid.cellCount);
     for (const stroke of strokes) applyStroke(this.grid, elevationM, ruggedness, stroke, drawing);
-    return { seed, settings, strokes, elevationM, drawing, ruggedness };
+    return { name, seed, settings, strokes, elevationM, drawing, ruggedness };
   }
 
   private requireEarth(): Float32Array {

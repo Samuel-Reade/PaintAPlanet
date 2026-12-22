@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { Session } from '../../src/app/session.ts';
 import { BitReader, BitWriter, fold, unfold } from '../../src/share/bits.ts';
-import { brushWork, decodeWorld, encodeWorld, MAX_WORK, WorldFormatError } from '../../src/share/codec.ts';
+import { brushWork, decodeWorld, encodeWorld, FORMAT_VERSION, MAX_WORK, WorldFormatError } from '../../src/share/codec.ts';
 import { linkTo, MAX_FILE_BYTES, MAX_LINK_LENGTH, worldInFile, worldInFragment } from '../../src/share/link.ts';
 import type { Biome } from '../../src/sim/biomes.ts';
 import { BRUSH } from '../../src/sim/constants.ts';
 import { decodeDirection, DIRECTION_STEPS } from '../../src/sim/direction.ts';
 import { getGrid, nearestCell } from '../../src/sim/grid.ts';
 import { createRandom } from '../../src/sim/noise.ts';
-import { DEFAULT_SETTINGS, draws, OCEAN_SEED, type Stroke, type Tool, type World } from '../../src/sim/world.ts';
+import { cleanName, DEFAULT_SETTINGS, draws, MAX_NAME_LENGTH, OCEAN_SEED, type Stroke, type Tool, type World } from '../../src/sim/world.ts';
 import { withChecksum } from '../support/checksum.ts';
 
 const PAGE = 'https://example.test/planet/';
@@ -16,6 +16,8 @@ const random = createRandom(12);
 const whole = (from: number, to: number): number => from + Math.floor(random() * (to - from + 1));
 
 const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth', 'land', 'water', 'river', 'biome'];
+
+const NAMES = ['', 'Zorb', 'Planète d’Élise', '小さな惑星', '🪐 Ringworld 👩‍🚀', '界'.repeat(MAX_NAME_LENGTH)];
 
 /** A drag of small steps, as a hand makes them, with a pause here and there. */
 function drag(points: number): Stroke {
@@ -34,7 +36,9 @@ function drag(points: number): Stroke {
 }
 
 function randomWorld(strokes: number): World {
+  const name = NAMES[whole(0, NAMES.length - 1)];
   return {
+    ...(name && { name }),
     seed: random() < 0.2 ? OCEAN_SEED : whole(0, 999_999),
     settings: { seaLevelM: 50 * whole(-20, 20), warmthC: 0.5 * whole(-20, 20), spin: random() < 0.5 ? 1 : -1, living: random() < 0.5 },
     strokes: Array.from({ length: strokes }, () => drag(whole(1, 60))),
@@ -118,7 +122,7 @@ describe('untrusted data', () => {
     for (let n = 0; n < 20_000; n++) {
       // Half are pure noise, half are real worlds with a few bits changed.
       const body = n % 2 === 0
-        ? Uint8Array.from([whole(1, 2), ...Array.from({ length: whole(1, 60) }, () => whole(0, 255))])
+        ? Uint8Array.from([whole(1, FORMAT_VERSION), ...Array.from({ length: whole(1, 60) }, () => whole(0, 255))])
         : encodeWorld(randomWorld(whole(0, 2))).slice(0, -2);
       if (n % 2 === 1) for (let k = whole(1, 3); k > 0; k--) body[whole(1, body.length - 1)]! ^= 1 << whole(0, 7);
       const bytes = withChecksum(body);
@@ -130,6 +134,7 @@ describe('untrusted data', () => {
         continue;
       }
       accepted++;
+      expect(world.name ?? '').toBe(cleanName(world.name ?? ''));
       expect(Math.abs(world.settings.seaLevelM)).toBeLessThanOrEqual(1000);
       expect(Math.abs(world.settings.warmthC)).toBeLessThanOrEqual(10);
       for (const { radius, strength, points } of world.strokes) {
@@ -149,9 +154,9 @@ describe('untrusted data', () => {
   });
 
   test('tells a world from a newer version apart from a garbled one', () => {
-    const newer = Uint8Array.from([3, ...good.subarray(1, -2)]);
+    const newer = Uint8Array.from([FORMAT_VERSION + 1, ...good.subarray(1, -2)]);
     expect(() => decode(withChecksum(newer))).toThrow(/newer version/);
-    expect(() => decode(Uint8Array.from([3, ...good.subarray(1)]))).toThrow(/damaged/);
+    expect(() => decode(Uint8Array.from([FORMAT_VERSION + 1, ...good.subarray(1)]))).toThrow(/damaged/);
     expect(() => decode(withChecksum(Uint8Array.from([0, ...good.subarray(1, -2)])))).toThrow(/damaged/);
   });
 
@@ -163,6 +168,21 @@ describe('untrusted data', () => {
     }
     await expect(worldInFile(new Blob([new Uint8Array(MAX_FILE_BYTES + 1)]))).rejects.toThrow(/too large/);
     await expect(worldInFile(new Blob(['not a world']))).rejects.toThrow(WorldFormatError);
+  });
+});
+
+test('a name is kept as one short line', () => {
+  expect(cleanName('  New \n\t Terra ')).toBe('New Terra');
+  expect(cleanName('\u202eabc\u0007\ud800')).toBe('abc');
+  expect(cleanName(' \n ')).toBe('');
+  // An emoji at the limit is left out whole, not cut in half.
+  expect(cleanName(`${'a'.repeat(MAX_NAME_LENGTH - 1)}🪐`)).toBe('a'.repeat(MAX_NAME_LENGTH - 1));
+});
+
+test('a link from before planets had names still opens', () => {
+  expect(worldInFragment('#world=AoADUmC4joAeJiuE-hLBxsDwsA')).toEqual({
+    seed: 53, settings: { seaLevelM: 120, warmthC: 1.5, spin: -1, living: false },
+    strokes: [{ tool: 'biome', biome: 8, seaLevelM: 120, radius: 12, strength: 5, points: [1000, 1200, 1010, 1190] }],
   });
 });
 

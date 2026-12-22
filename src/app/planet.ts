@@ -27,6 +27,7 @@ import { Sound } from '../ui/sound.ts';
 import { showStill } from '../ui/still.ts';
 import { ClimateScheduler, type WorkerLike } from '../worker/scheduler.ts';
 
+const SITE_NAME = document.title;
 /** Nothing but sea, and a climate that leaves everything where the visitor puts it. */
 const OPENING_WORLD: World = { seed: OCEAN_SEED, settings: { ...DEFAULT_SETTINGS, living: false }, strokes: [] };
 /** Repeated in style.css, where the brush bar takes the same colours. Biomes use their own colour. */
@@ -76,8 +77,8 @@ function readAddress(): { world?: World; problem?: string } {
 const address = readAddress();
 // Earth's terrain has to be fetched first, so that world opens a moment later.
 const opening = address.world && address.world.seed !== EARTH_SEED ? address.world : undefined;
-const { seed, settings: openingSettings, strokes } = opening ?? OPENING_WORLD;
-const session = new Session(grid, seed, openingSettings, strokes);
+const { name: openingName, seed, settings: openingSettings, strokes } = opening ?? OPENING_WORLD;
+const session = new Session(grid, seed, openingSettings, strokes, openingName);
 
 let climate: Climate | undefined;
 const scheduler = new ClimateScheduler({
@@ -99,10 +100,20 @@ let change: 'none' | 'live' | 'done' = 'done';
 /** Ends a change: the full climate runs and the controls catch up. */
 function settle(): void {
   change = 'done';
-  bench.show(session.settings, session.canUndo, session.canRedo);
+  showWorld();
   showWind();
   shareBox.close();
 }
+
+/** Brings the controls and the page's title in line with the world. */
+function showWorld(): void {
+  const { name = '', settings } = session.world;
+  bench.show(name, settings, session.canUndo, session.canRedo);
+  document.title = name ? `${name} · ${SITE_NAME}` : SITE_NAME;
+}
+
+/** Introduces a planet that someone named. */
+const greeting = ({ name }: World): string => (name ? `Welcome to ${name}.` : '');
 
 function faceMainland(glide: boolean): void {
   const { elevationM, settings, drawing } = session;
@@ -139,7 +150,7 @@ async function openWorld(world: World): Promise<void> {
 async function tryToOpen(find: () => World | Promise<World>): Promise<void> {
   try {
     await openWorld(await find());
-    bench.hint('');
+    bench.hint(greeting(session.world));
   } catch (error) {
     console.warn(error);
     bench.hint(error instanceof WorldFormatError ? error.message : 'That world could not be loaded. Check your connection and try again.');
@@ -182,12 +193,18 @@ const sound = new Sound();
 const bench = new Bench({
   draft: (settings) => {
     session.draft(settings);
-    bench.show(session.settings, session.canUndo, session.canRedo);
+    showWorld();
     change = 'live';
   },
   commitDraft: () => {
     session.commitDraft();
     settle();
+  },
+  // The link on display has the old name.
+  editName: () => shareBox.close(),
+  rename: (name) => {
+    session.rename(name);
+    showWorld();
   },
   reverseSpin: () => {
     session.draft({ spin: session.settings.spin === 1 ? -1 : 1 });
@@ -220,10 +237,16 @@ const bench = new Bench({
   brushChanged: () => refreshCursor(),
 });
 
+/** Tells saved files apart: by name, without what file systems refuse, or else by where the land came from. */
+function fileLabel({ name = '', seed }: World): string {
+  const label = name.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+  return label || ({ [EARTH_SEED]: 'earth', [OCEAN_SEED]: 'drawn' }[seed] ?? String(seed));
+}
+
 const shareBox = new ShareBox({
   link: () => linkTo(session.world, location.href),
   file: () => ({
-    name: `paint-a-planet-${{ [EARTH_SEED]: 'earth', [OCEAN_SEED]: 'drawn' }[session.world.seed] ?? session.world.seed}.planet`,
+    name: `paint-a-planet-${fileLabel(session.world)}.planet`,
     bytes: encodeWorld(session.world),
   }),
   openFile: (file) => void tryToOpen(() => worldInFile(file)),
@@ -458,6 +481,7 @@ faceMainland(false);
 globe.orbit.idle();
 if (address.problem) bench.hint(`${address.problem} Here is a fresh planet instead.`);
 else if (address.world && !opening) void tryToOpen(() => address.world!);
+else if (opening?.name) bench.hint(greeting(opening));
 window.addEventListener('hashchange', () => {
   const { world, problem } = readAddress();
   if (world) void tryToOpen(() => world);

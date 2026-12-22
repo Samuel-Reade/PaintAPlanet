@@ -1,21 +1,21 @@
 import { BIOME, type Biome } from '../sim/biomes.ts';
 import { BRUSH, PLANET_RADIUS_KM, RIVER } from '../sim/constants.ts';
 import { decodeDirection, DIRECTION_STEPS } from '../sim/direction.ts';
-import { draws, OCEAN_SEED, SETTING_LIMITS, type Stroke, type Tool, type World } from '../sim/world.ts';
+import { cleanName, draws, MAX_NAME_LENGTH, OCEAN_SEED, SETTING_LIMITS, type Stroke, type Tool, type World } from '../sim/world.ts';
 import { BitReader, BitWriter, fold, unfold } from './bits.ts';
 
 /**
  * Worlds as bytes, for links and files.
  *
- * Version 2, in order: version (8 bits), seed, sea level in metres, warmth in
- * tenths of a degree, spin (1 bit), living climate (1 bit), number of strokes,
- * the strokes, padding to a whole byte, and a 16-bit checksum. A stroke is its
+ * Version 3, in order: version (8 bits), seed, sea level in metres, warmth in
+ * tenths of a degree, spin (1 bit), living climate (1 bit), length of the name in
+ * bytes, the name in UTF-8, number of strokes, the strokes, padding to a whole byte, and a 16-bit checksum. A stroke is its
  * tool (3 bits), for the biome tool its biome (4), for tools that need the shore
  * the sea level in metres, radius (6), strength (4), the usual width of its steps
  * (3), its number of points, the first point (12 + 12) and then the steps between
  * points. Numbers without a width use the Exp-Golomb code in bits.ts.
  *
- * Version 1 had no living bit, because every climate was alive, and only the
+ * Version 2 had no name. Version 1 also had no living bit, because every climate was alive, and only the
  * first three tools, in 2 bits.
  *
  * A change to anything above needs a new version number, and code that still
@@ -24,7 +24,7 @@ import { BitReader, BitWriter, fold, unfold } from './bits.ts';
  * Earth is the exception: it may be corrected, and old edits then land on the
  * corrected ground.
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 /**
  * Brush work a stored world may ask for: dabs times radius squared, which is
@@ -38,6 +38,10 @@ const TOOLS: readonly Tool[] = ['raise', 'lower', 'smooth', 'land', 'water', 'ri
 const SEED_ORDER = 19, SEA_ORDER = 6, WARMTH_ORDER = 4, STROKES_ORDER = 4, POINTS_ORDER = 5;
 /** Most strokes are drawn with the sea at zero, which then takes one bit. */
 const SHORE_ORDER = 0;
+/** A planet without a name spends one bit on it. */
+const NAME_ORDER = 0;
+/** UTF-8 takes at most three bytes for each UTF-16 unit. */
+const MAX_NAME_BYTES = 3 * MAX_NAME_LENGTH;
 /** The smallest brush of version 1. */
 const OLD_MIN_RADIUS = 10;
 /** The biome tool paints any of these. Ocean belongs to the water tool. */
@@ -49,7 +53,7 @@ const RIVER_STEP_WORK = 800;
 /** Why some data is not a world, in words a visitor can read. */
 export class WorldFormatError extends Error {}
 
-export function encodeWorld({ seed, settings, strokes }: World): Uint8Array {
+export function encodeWorld({ name, seed, settings, strokes }: World): Uint8Array {
   const out = new BitWriter();
   out.write(FORMAT_VERSION, 8);
   out.writeNumber(seed, SEED_ORDER);
@@ -57,6 +61,9 @@ export function encodeWorld({ seed, settings, strokes }: World): Uint8Array {
   out.writeNumber(fold(Math.round(settings.warmthC * 10)), WARMTH_ORDER);
   out.write(settings.spin === 1 ? 1 : 0, 1);
   out.write(settings.living ? 1 : 0, 1);
+  const letters = new TextEncoder().encode(cleanName(name ?? ''));
+  out.writeNumber(letters.length, NAME_ORDER);
+  for (const byte of letters) out.write(byte, 8);
   out.writeNumber(strokes.length, STROKES_ORDER);
   for (const stroke of strokes) writeStroke(out, stroke);
   const body = out.finish();
@@ -90,6 +97,7 @@ function readBody(input: BitReader, maxWork: number): World {
     spin: input.read(1) === 1 ? 1 : -1,
     living: version === 1 || input.read(1) === 1,
   } as const;
+  const name = version < 3 ? '' : readName(input);
   const count = input.readNumber(STROKES_ORDER);
   const strokes: Stroke[] = [];
   let work = 0;
@@ -100,7 +108,17 @@ function readBody(input: BitReader, maxWork: number): World {
     strokes.push(stroke);
   }
   if (input.left >= 8 || input.read(input.left) !== 0) throw damaged();
-  return { seed, settings, strokes };
+  return { ...(name && { name }), seed, settings, strokes };
+}
+
+function readName(input: BitReader): string {
+  const length = inRange(input.readNumber(NAME_ORDER), 0, MAX_NAME_BYTES);
+  const letters = Uint8Array.from({ length }, () => input.read(8));
+  try {
+    return cleanName(new TextDecoder('utf-8', { fatal: true }).decode(letters));
+  } catch {
+    throw damaged();
+  }
 }
 
 function writeStroke(out: BitWriter, { tool, biome, seaLevelM, radius, strength, points }: Stroke): void {

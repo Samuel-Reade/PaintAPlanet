@@ -33,7 +33,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 #hint {
   position: fixed; top: 22px; left: 50%; transform: translateX(-50%); margin: 0; padding: 0 16px; width: max-content;
-  max-width: 100%; text-align: center; color: #f4ead6; font-size: 19px; pointer-events: none;
+  max-width: 100%; text-align: center; overflow-wrap: anywhere; color: #f4ead6; font-size: 19px; pointer-events: none;
   text-shadow: 0 1px 6px var(--night); transition: opacity 0.5s;
 }
 #hint.gone { opacity: 0; }
@@ -169,6 +169,13 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 .group + .group { padding-top: 11px; border-top: 1px solid var(--edge); }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .pair button { padding: 0 4px; font-size: 13px; font-weight: 500; }
+
+/* Phones zoom the page in on a field with letters smaller than 16 px. */
+#planet-name {
+  width: 100%; min-height: 40px; padding: 0 11px; border: 2px solid var(--outline); border-radius: 11px; background: var(--fill);
+  font-size: 16px; font-weight: 600; text-overflow: ellipsis; user-select: text; -webkit-user-select: text;
+}
+#planet-name::placeholder { color: var(--ink-soft); font-weight: 500; opacity: 1; }
 
 /* A round button in a panel's corner. The hit area is larger than it looks. */
 .close { flex: none; width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-soft); }

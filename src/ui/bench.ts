@@ -1,7 +1,7 @@
 import { BIOMES, LAYERS, OPENING_LAYER, type BiomeEntry, type Layer, type LegendEntry, type Rgb } from '../render/palette.ts';
 import { BIOME, type Biome } from '../sim/biomes.ts';
 import { BRUSH } from '../sim/constants.ts';
-import { SETTING_LIMITS, type Brush, type Tool, type WorldSettings } from '../sim/world.ts';
+import { MAX_NAME_LENGTH, SETTING_LIMITS, type Brush, type Tool, type WorldSettings } from '../sim/world.ts';
 import { find, makeWayForPanel, narrowScreen } from './find.ts';
 
 export interface BenchActions {
@@ -9,6 +9,10 @@ export interface BenchActions {
   draft(change: Partial<WorldSettings>): void;
   /** The slider was released. */
   commitDraft(): void;
+  /** The name is being typed. */
+  editName(): void;
+  /** The name was finished. */
+  rename(name: string): void;
   reverseSpin(): void;
   /** Whether wind and rain should decide what grows on unpainted land. */
   live(on: boolean): void;
@@ -36,6 +40,7 @@ export class Bench {
   private readonly actions: BenchActions;
   private readonly size = find<HTMLInputElement>('size');
   private readonly strength = find<HTMLInputElement>('strength');
+  private readonly name = find<HTMLInputElement>('planet-name');
   private readonly sea = find<HTMLInputElement>('sea');
   private readonly warmth = find<HTMLInputElement>('warmth');
   private readonly living = find<HTMLInputElement>('living');
@@ -70,6 +75,13 @@ export class Bench {
       slider.addEventListener('input', () => actions.draft({ [key]: Number(slider.value) }));
       slider.addEventListener('change', () => actions.commitDraft());
     }
+    this.name.maxLength = MAX_NAME_LENGTH;
+    this.name.addEventListener('input', () => actions.editName());
+    this.name.addEventListener('change', () => actions.rename(this.name.value));
+    this.name.addEventListener('keydown', (event) => {
+      // Enter also picks a word in some input methods, which is not the end of the name.
+      if (event.key === 'Enter' && !event.isComposing) this.name.blur();
+    });
     this.living.addEventListener('change', () => actions.live(this.living.checked));
     this.spin.addEventListener('click', () => actions.reverseSpin());
     find('blank-world').addEventListener('click', () => actions.blankWorld());
@@ -103,7 +115,8 @@ export class Bench {
   }
 
   /** Brings every control in line with the world. */
-  show(settings: WorldSettings, canUndo: boolean, canRedo: boolean): void {
+  show(name: string, settings: WorldSettings, canUndo: boolean, canRedo: boolean): void {
+    this.name.value = name;
     this.sea.value = String(settings.seaLevelM);
     this.warmth.value = String(settings.warmthC);
     for (const slider of [this.sea, this.warmth]) fill(slider);
@@ -187,6 +200,8 @@ export class Bench {
   }
 
   private shortcut(event: KeyboardEvent): void {
+    // Digits, brackets and undo belong to the name while it is being typed.
+    if (event.target === this.name) return;
     const command = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (command && key === 'z') (event.shiftKey ? this.actions.redo : this.actions.undo)();
