@@ -5,6 +5,9 @@ import { openPlanet, readState, settled } from './planet.ts';
 // A phone. Chromium only, because real multi-touch input needs its protocol.
 test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 
+/** The page promises not to sculpt when the second finger lands this soon. SECOND_FINGER_MS in gestures.ts. */
+const PROMISED_GAP_MS = 400;
+
 interface Finger {
   id: number;
   x: number;
@@ -87,11 +90,16 @@ test('a quick tap is still a tap when the page freezes for a moment', async ({ p
 test('two-finger turns never sculpt, however unevenly the fingers land', async ({ page }) => {
   await openPlanet(page);
   const hand = await Hand.over(page);
-  const start = await readState(page);
+  await page.evaluate(() => {
+    const landings: number[] = [];
+    Object.assign(window, { landings });
+    document.querySelector('#globe')!.addEventListener('pointerdown', (event) => landings.push(event.timeStamp), true);
+  });
   const attempts = 40;
-  let turned = 0, accidents = 0;
-  let camera = start.camera;
-  for (let n = 0; n < attempts; n++) {
+  const gaps: number[] = [];
+  let turned = 0, accidents = 0, late = 0;
+  let before = await readState(page);
+  for (let n = 0; n < attempts;) {
     // The second finger lands 0 to 234 ms late, and the first may already be sliding.
     const delay = n * 6, slidesFirst = n % 2 === 1;
     await hand.land(1, 150, 220);
@@ -102,16 +110,29 @@ test('two-finger turns never sculpt, however unevenly the fingers land', async (
     await hand.lift(1);
     await hand.slide(25, 25, 0, 2);
     await hand.lift(2);
-    const state = await readState(page);
-    if (state.ground !== start.ground || state.strokes > 0) accidents++;
-    if (state.camera.some((v, k) => v !== camera[k])) turned++;
-    camera = state.camera;
+    const last = before;
+    before = await readState(page);
+    const gap = await page.evaluate(() => {
+      const [first, second] = (window as unknown as { landings: number[] }).landings.splice(0);
+      return second! - first!;
+    });
+    // A busy machine can deliver the second finger long after it was sent. The page then rightly
+    // sees one finger sculpting, so that turn says nothing about uneven landings. Do it again.
+    if (gap > PROMISED_GAP_MS) {
+      expect(++late, 'the machine is too slow to land two fingers together').toBeLessThanOrEqual(attempts);
+      continue;
+    }
+    gaps.push(gap);
+    if (before.ground !== last.ground || before.strokes > last.strokes) accidents++;
+    if (before.camera.some((v, k) => v !== last.camera[k])) turned++;
+    n++;
   }
   record('extra-touch', {
     test: 8.5,
     title: 'Touch: two-finger turns do not sculpt (beyond spec)',
     target: 'no accidental edits in 40 turns with fingers landing 0 to 234 ms apart',
-    measured: `${accidents} accidental edits, ${turned} of ${attempts} turned the planet`,
+    measured: `${accidents} accidental edits, ${turned} of ${attempts} turned the planet; the fingers really landed `
+      + `${Math.min(...gaps).toFixed(0)} to ${Math.max(...gaps).toFixed(0)} ms apart, ${late} late turns repeated`,
     passed: accidents === 0 && turned === attempts,
   });
   expect(accidents).toBe(0);
