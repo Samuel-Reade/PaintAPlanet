@@ -1,6 +1,6 @@
 # Pocket Planet
 
-![One drag raises a mountain range. The land behind it turns to desert, and a card explains: dry because the mountains to the east catch the rain first](docs/demo.gif)
+![On a planet of open sea, a drag draws an island. A desert and grassland are painted on, a mountain range is raised, and two rivers are drawn from it down to the coast](docs/demo.gif)
 
 **Live site:** not published yet.
 
@@ -9,8 +9,7 @@ biome and paint it on, raise mountains, and run rivers down to the coast.
 
 Then switch on **Living climate**, and wind and rain take over wherever you did not
 paint. Raise a mountain range and a desert forms behind it. Nobody painted that
-desert, and no rule asks for it: the air lost its water climbing the mountains. (The
-picture above shows this, in an earlier look of the page.)
+desert, and no rule asks for it: the air lost its water climbing the mountains.
 
 Everything runs in your browser. There is no server, account or tracking.
 
