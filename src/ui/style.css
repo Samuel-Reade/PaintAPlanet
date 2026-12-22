@@ -5,7 +5,7 @@
   --outline: #141833;
   --ink: #2e2822;
   --on-ink: #fff8ea;
-  --ink-soft: #675b4a;
+  --ink-soft: #5f5343;
   --panel: #efe6d3;
   --edge: rgb(46 40 34 / 0.2);
   --fill: #fbf5e8;
@@ -37,6 +37,20 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   text-shadow: 0 1px 6px var(--night); transition: opacity 0.5s;
 }
 #hint.gone { opacity: 0; }
+
+/* Shown instead of the planet when it cannot run. */
+.still {
+  position: fixed; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 20px; overflow: auto;
+  background: var(--night); color: #f4ead6; font-size: 17px; text-align: center;
+}
+.still img { width: min(100%, 720px); height: auto; border: 3px solid var(--outline); border-radius: 18px; }
+.still p { max-width: 34em; }
+
+/* Speed figures, only with ?meter in the address. */
+#meter {
+  position: fixed; top: 62px; left: 10px; z-index: 1; padding: 8px 12px; border-radius: 10px; background: rgb(20 24 51 / 0.85); color: #fff8ea;
+  font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre; pointer-events: none;
+}
 
 /* Shared by all panels. */
 [hidden] { display: none !important; }
@@ -85,7 +99,7 @@ input[type="range"]::-moz-range-thumb {
 input[type="range"]:active::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 7px var(--halo); }
 input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 7px var(--halo); }
 
-/* The brush takes the colour of the ring it draws on the planet: CURSOR_COLOR in main.ts. */
+/* The brush takes the colour of the ring it draws on the planet: CURSOR_COLOR in planet.ts. */
 #brush { --tool: #f6c667; --mark: #c4611c; --slot: 0; }
 #brush:has([value="lower"]:checked) { --tool: #86cbe4; --mark: #237da6; --slot: 1; }
 #brush:has([value="smooth"]:checked) { --tool: #f4efe4; --mark: #6b6356; --slot: 2; }
@@ -192,7 +206,7 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 
 /* The lab: every step of the simulation, with its map. */
 #lab {
-  top: 16px; left: 16px; width: 290px; max-height: calc(100% - 32px); overflow: auto; scrollbar-width: thin;
+  top: 16px; left: 16px; width: 290px; max-height: calc(100% - 150px); overflow: auto; scrollbar-width: thin;
   display: grid; gap: 12px; padding: 10px 16px 16px; border-radius: 18px; font-size: 13px;
 }
 #lab header { display: flex; align-items: center; justify-content: space-between; margin-right: -8px; }
@@ -252,14 +266,22 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   button:active:not(:disabled) { transform: none; }
 }
 
-/* Wide enough for the World panel to reach down beside the tray. */
-@media (min-width: 1240px) {
-  #world { max-height: calc(100% - 32px); }
+/* Wide enough for the side panels to reach down beside the tray. */
+@media (min-width: 1280px) {
+  #world, #lab { max-height: calc(100% - 32px); }
 }
 
 /* No room above the planet, so the hint moves to the corner. */
 @media (max-width: 720px), (max-height: 500px) {
   #hint { left: 16px; transform: none; max-width: 24%; padding: 0; text-align: left; }
+}
+/* Beside the lab, the hint moves over. A phone on its side has no room for the tray as well. */
+@media (min-width: 721px) and (max-width: 1000px), (min-width: 721px) and (max-height: 500px) {
+  body:has(#lab:not([hidden])) #hint { left: calc(50% + 95px); transform: translateX(-50%); max-width: calc(100% - 450px); text-align: center; }
+}
+@media (min-width: 721px) and (max-height: 500px) {
+  body:has(#lab:not([hidden])) #brush { visibility: hidden; }
+  #lab { max-height: calc(100% - 32px); }
 }
 @media (max-width: 720px) {
   #hint { top: calc(18px + env(safe-area-inset-top)); max-width: calc(100% - 124px); font-size: 17px; line-height: 1.25; }
@@ -281,5 +303,5 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   }
   #place { z-index: 1; top: auto; bottom: calc(var(--covered, 200px) + 14px); left: 10px; right: 10px; width: auto; }
   /* One panel at a time. In the lab, the reading under the key covers the pinned place. */
-  #world[open] ~ #place, #lab:not([hidden]) ~ #place { display: none; }
+  body:has(#world[open], #lab:not([hidden])) #place { display: none; }
 }

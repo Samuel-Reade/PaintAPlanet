@@ -21,7 +21,7 @@ export class Orbit {
   private goal: { longitude: number; latitude: number } | undefined;
   /** Longitude the planet turns around while idle, and how far along it is. */
   private sway: { home: number; phase: number } | undefined;
-  /** Whether movement may continue after the visitor lets go. */
+  /** Whether the planet may move on its own: idle turning, coasting and gliding. */
   coasts = true;
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -73,7 +73,7 @@ export class Orbit {
     let longitude = Math.atan2(x, z);
     this.spin = { longitude: 0, latitude: 0 };
     this.rest();
-    if (glide) {
+    if (glide && this.coasts) {
       const turn = 2 * Math.PI;
       longitude += Math.round((this.longitude - longitude) / turn) * turn;
       this.goal = { longitude, latitude };

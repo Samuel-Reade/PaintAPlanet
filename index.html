@@ -4,17 +4,35 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Pocket Planet</title>
-    <link rel="icon" href="data:," />
+    <meta name="description" content="Sculpt a small 3D world by hand and watch its climate respond. Raise a mountain range and a desert forms behind it." />
+    <meta name="theme-color" content="#232a55" />
+    <meta property="og:title" content="Pocket Planet" />
+    <meta property="og:description" content="Raise a mountain range and a desert forms behind it." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
   <body>
-    <canvas id="globe" tabindex="0" role="application" aria-label="Planet" aria-describedby="globe-help"></canvas>
-    <p id="globe-help" class="visually-hidden">
-      Arrow keys turn the planet under the brush, which stays at the centre. Hold Space to sculpt. Plus and minus zoom.
-      1, 2 and 3 choose a tool. Square brackets change the brush size. Enter tells you about the place at the centre, and
-      Escape closes that again.
-    </p>
-    <p id="hint" role="status">Drag to raise a mountain.</p>
+    <main>
+      <h1 class="visually-hidden">Pocket Planet</h1>
+      <noscript>
+        <div class="still">
+          <img src="./still.jpg" width="1200" height="630" alt="A cartoon planet with rainforest on the windy side of a mountain range and desert behind it." />
+          <p>Pocket Planet simulates a small world in your browser, so it needs JavaScript. Turn it on and reload the page.</p>
+        </div>
+      </noscript>
+      <section id="still" class="still" hidden>
+        <img src="./still.jpg" width="1200" height="630" loading="lazy" alt="A cartoon planet with rainforest on the windy side of a mountain range and desert behind it." />
+        <p id="still-message" role="alert"></p>
+      </section>
+      <canvas id="globe" tabindex="0" role="application" aria-label="Planet" aria-describedby="globe-help"></canvas>
+      <p id="globe-help" class="visually-hidden">
+        Arrow keys turn the planet under the brush, which stays at the centre. Hold Space to sculpt. Plus and minus zoom.
+        1, 2 and 3 choose a tool. Square brackets change the brush size. Enter tells you about the place at the centre, and
+        Escape closes that again.
+      </p>
+      <p id="hint" role="status">Drag to raise a mountain.</p>
+    </main>
 
     <form id="brush" aria-label="Brush">
       <fieldset id="tools">
@@ -49,56 +67,59 @@
       </div>
     </form>
 
-    <details id="world" open>
-      <summary>World</summary>
-      <div class="group">
-        <label class="slider"><span>Sea level</span><output id="sea-value" for="sea"></output>
-          <input type="range" id="sea" min="-1000" max="1000" step="50" value="0" /></label>
-        <label class="slider"><span>Warmth</span><output id="warmth-value" for="warmth"></output>
-          <input type="range" id="warmth" min="-10" max="10" step="0.5" value="0" /></label>
-        <div class="pair">
-          <button type="button" id="spin">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="11" r="5.5" /><path d="M4 9.5c-6 5 2 8.5 8 8.5s14-3.5 8-8.5M19.6 13.2V9.2h4" /></svg>
-            Reverse spin
-          </button>
-          <button type="button" id="new-world">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><path stroke-width="2.6" d="M8.5 8.5h0M12 12h0M15.5 15.5h0" /></svg>
-            New world
-          </button>
-          <button type="button" id="share" aria-expanded="false" aria-controls="share-box">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7l4-3.5L16 7M5 11.5V20h14v-8.5" /></svg>
-            Share
-          </button>
-          <button type="button" id="look" aria-expanded="false" aria-controls="lab">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.7L12 13 3.5 8.2zM3.5 12.2 12 17l8.5-4.8M3.5 16.2 12 21l8.5-4.8" /></svg>
-            Look inside
-          </button>
-        </div>
-        <div id="share-box" hidden>
-          <p id="share-status" role="status"></p>
-          <input type="text" id="share-link" readonly aria-label="Link to this world" />
+    <section aria-label="World">
+      <details id="world" open>
+        <summary>World</summary>
+        <div class="group">
+          <label class="slider"><span>Sea level</span><output id="sea-value" for="sea"></output>
+            <input type="range" id="sea" min="-1000" max="1000" step="50" value="0" /></label>
+          <label class="slider"><span>Warmth</span><output id="warmth-value" for="warmth"></output>
+            <input type="range" id="warmth" min="-10" max="10" step="0.5" value="0" /></label>
           <div class="pair">
-            <button type="button" id="save-file">Save a file</button>
-            <button type="button" id="open-file">Open a file</button>
+            <button type="button" id="spin">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="11" r="5.5" /><path d="M4 9.5c-6 5 2 8.5 8 8.5s14-3.5 8-8.5M19.6 13.2V9.2h4" /></svg>
+              Reverse spin
+            </button>
+            <button type="button" id="new-world">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><path stroke-width="2.6" d="M8.5 8.5h0M12 12h0M15.5 15.5h0" /></svg>
+              New world
+            </button>
+            <button type="button" id="share" aria-expanded="false" aria-controls="share-box">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7l4-3.5L16 7M5 11.5V20h14v-8.5" /></svg>
+              Share
+            </button>
+            <button type="button" id="look" aria-expanded="false" aria-controls="lab">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 8.5 4.7L12 13 3.5 8.2zM3.5 12.2 12 17l8.5-4.8M3.5 16.2 12 21l8.5-4.8" /></svg>
+              Look inside
+            </button>
           </div>
-          <input type="file" id="file" accept=".planet" aria-label="World file" hidden />
+          <div id="share-box" hidden>
+            <p id="share-status" role="status"></p>
+            <input type="text" id="share-link" readonly aria-label="Link to this world" />
+            <div class="pair">
+              <button type="button" id="save-file">Save a file</button>
+              <button type="button" id="open-file">Open a file</button>
+            </div>
+            <input type="file" id="file" accept=".planet" aria-label="World file" hidden />
+          </div>
         </div>
-      </div>
-      <div class="group">
-        <fieldset>
-          <legend>Map</legend>
-          <div id="layer" class="pair"></div>
-        </fieldset>
-        <div id="key">
-          <ul id="legend"></ul>
-          <p id="reading"></p>
+        <div class="group">
+          <fieldset>
+            <legend>Map</legend>
+            <div id="layer" class="pair"></div>
+          </fieldset>
+          <div id="key">
+            <ul id="legend"></ul>
+            <p id="reading"></p>
+          </div>
+          <div class="switches">
+            <label class="switch">Clouds <input type="checkbox" role="switch" id="clouds" checked /></label>
+            <label class="switch">Wind arrows <input type="checkbox" role="switch" id="wind" checked /></label>
+            <label class="switch">Sound <input type="checkbox" role="switch" id="sound" /></label>
+          </div>
         </div>
-        <div class="switches">
-          <label class="switch">Clouds <input type="checkbox" role="switch" id="clouds" checked /></label>
-          <label class="switch">Wind arrows <input type="checkbox" role="switch" id="wind" checked /></label>
-        </div>
-      </div>
-    </details>
+      </details>
+    </section>
 
     <section id="lab" aria-labelledby="lab-title" hidden>
       <header>

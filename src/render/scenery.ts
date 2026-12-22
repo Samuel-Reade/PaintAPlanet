@@ -5,11 +5,10 @@ import { RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 import { LOOKUP, type CellTextures } from './cellTextures.ts';
+import { DETAILS } from './detail.ts';
 import type { Rgb } from './palette.ts';
 import { PROP_FRAGMENT } from './toon.ts';
 
-/** Props stand on the first cells of the grid, which are an evenly spread coarser grid. */
-const PROP_CELLS = 10_242;
 const CLOUD_CELLS = 2562;
 /** Ground this high grows a rocky peak instead of plants, m. */
 const PEAK_ABOVE_M = 2400;
@@ -92,7 +91,9 @@ export class Scenery {
   readonly group = new THREE.Group();
   private readonly grid: Grid;
   private readonly still: boolean;
-  private readonly maxClouds: number;
+  /** Props stand on the first cells of the grid, which are an evenly spread coarser grid. */
+  private propCells = DETAILS[0]!.propCells;
+  private maxClouds = DETAILS[0]!.clouds;
   private readonly crowds: Readonly<Record<Prop, Crowd>>;
   private readonly clouds: Crowd;
   /** The prop on each cell and when it appeared, so only new ones pop up. */
@@ -100,10 +101,9 @@ export class Scenery {
   private readonly uniforms = { clock: { value: 0 }, brush: { value: new THREE.Vector4(0, 0, 0, 0) } };
   private brushShown = false;
 
-  constructor(grid: Grid, textures: CellTextures, ink: number, still: boolean, maxClouds: number) {
+  constructor(grid: Grid, textures: CellTextures, ink: number, still: boolean) {
     this.grid = grid;
     this.still = still;
-    this.maxClouds = maxClouds;
     const shared = { ...this.uniforms, liftMap: textures.uniforms.liftMap };
     const crowd = (shape: THREE.BufferGeometry, floats = false): Crowd => {
       const made = new Crowd(shape, shared, ink, floats);
@@ -117,11 +117,16 @@ export class Scenery {
     this.clouds = crowd(cloud(), true);
   }
 
+  /** Sets how much to draw. Takes effect at the next update. */
+  limit(propCells: number, maxClouds: number): void {
+    this.propCells = propCells;
+    this.maxClouds = maxClouds;
+  }
+
   update(climate: Climate): void {
     for (const crowd of Object.values(this.crowds)) crowd.clear();
     const now = this.uniforms.clock.value;
-    const cells = Math.min(PROP_CELLS, this.grid.cellCount);
-    for (let i = 0; i < cells; i++) {
+    for (let i = 0; i < Math.min(this.propCells, this.grid.cellCount); i++) {
       const choice = propAt(this.grid, climate, i);
       if (!choice) {
         this.standing.delete(i);

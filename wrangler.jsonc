@@ -1,0 +1,6 @@
+// Tells Cloudflare which folder to serve. There is no server code: `npm run build`, then `npx wrangler deploy`.
+{
+  "name": "pocket-planet",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" }
+}

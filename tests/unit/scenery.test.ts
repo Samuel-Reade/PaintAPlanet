@@ -103,7 +103,7 @@ test('new scenery grows in once, and stands at once for reduced motion', () => {
     }
     return found;
   };
-  const lively = new Scenery(grid, new CellTextures(grid), 0, false, 30);
+  const lively = new Scenery(grid, new CellTextures(grid), 0, false);
   lively.animate(5);
   lively.update(before);
   const first = planted(lively);
@@ -115,7 +115,7 @@ test('new scenery grows in once, and stands at once for reduced motion', () => {
   lively.update(after);
   expect([...planted(lively).values()].some((born) => born >= 10)).toBe(true);
 
-  const still = new Scenery(grid, new CellTextures(grid), 0, true, 30);
+  const still = new Scenery(grid, new CellTextures(grid), 0, true);
   still.update(after);
   for (const born of planted(still).values()) expect(born).toBeLessThan(-1);
 });

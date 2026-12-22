@@ -1,7 +1,7 @@
 import { LAYERS, type Layer, type LegendEntry, type Rgb } from '../render/palette.ts';
 import { BRUSH } from '../sim/constants.ts';
 import { SETTING_LIMITS, type Brush, type Tool, type WorldSettings } from '../sim/world.ts';
-import { find } from './find.ts';
+import { find, makeWayForPanel, narrowScreen } from './find.ts';
 
 export interface BenchActions {
   /** A slider is moving; try the value without committing to it. */
@@ -15,6 +15,7 @@ export interface BenchActions {
   chooseLayer(layer: Layer): void;
   showWind(visible: boolean): void;
   showClouds(visible: boolean): void;
+  playSound(on: boolean): void;
   /** The tool, size or strength changed. */
   brushChanged(): void;
 }
@@ -45,7 +46,7 @@ export class Bench {
     for (const slider of [this.size, this.strength]) fill(slider);
     find('layer').append(...(Object.keys(LAYERS) as Layer[]).map(layerChoice));
     // On small screens the planet matters more than the settings.
-    if (window.matchMedia('(max-width: 1000px)').matches) find<HTMLDetailsElement>('world').open = false;
+    makeWayForPanel(narrowScreen);
 
     find('brush').addEventListener('submit', (event) => event.preventDefault());
     find('brush').addEventListener('input', (event) => {
@@ -64,9 +65,13 @@ export class Bench {
     find('layer').addEventListener('change', (event) => {
       this.chooseLayer((event.target as HTMLInputElement).value as Layer);
     });
-    const wind = find<HTMLInputElement>('wind'), clouds = find<HTMLInputElement>('clouds');
-    wind.addEventListener('change', () => actions.showWind(wind.checked));
-    clouds.addEventListener('change', () => actions.showClouds(clouds.checked));
+    const toggle = (id: string, use: (on: boolean) => void): void => {
+      const box = find<HTMLInputElement>(id);
+      box.addEventListener('change', () => use(box.checked));
+    };
+    toggle('clouds', (on) => actions.showClouds(on));
+    toggle('wind', (on) => actions.showWind(on));
+    toggle('sound', (on) => actions.playSound(on));
     window.addEventListener('keydown', (event) => this.shortcut(event));
     this.showLegend('biome');
   }

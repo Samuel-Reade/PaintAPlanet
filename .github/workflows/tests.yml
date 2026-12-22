@@ -1,0 +1,55 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push makes the run for the older one pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulation:
+    name: Types, simulation and Earth check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  browser:
+    name: Browser tests (part ${{ matrix.part }} of 2)
+    # The Linux machines draw without a graphics chip, which makes these tests up to ten times slower.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npx playwright install chromium firefox webkit
+      # The speed tests stay out: their limits are for a laptop with a graphics chip.
+      - run: npm run test:browser -- --shard=${{ matrix.part }}/2
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-results-${{ matrix.part }}
+          path: |
+            test-results/playwright
+            test-results/measurements
+          retention-days: 7
+          if-no-files-found: ignore

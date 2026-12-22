@@ -3,6 +3,7 @@ import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
 import { LAKE } from '../sim/hydrology.ts';
 import type { Climate } from '../sim/simulate.ts';
 import { CellTextures, drapeOutline, drapeRibbon, drapeTerrain } from './cellTextures.ts';
+import { DETAILS, type Detail } from './detail.ts';
 import { Orbit } from './orbit.ts';
 import { paintCell, type Layer } from './palette.ts';
 import { riverGeometry, surfGeometry, windGeometry } from './ribbons.ts';
@@ -19,14 +20,20 @@ const FADE_SECONDS = 0.35;
 const LIVE_FADE_SECONDS = 0.12;
 const VIEW_ANGLE = 32;
 const CURSOR_POINTS = 72;
+/** Extra pixels cost much and show little beyond this many per CSS pixel. */
+const MOST_PIXELS = 2;
+/** Coarser than this, outlines break up. */
+const FEWEST_PIXELS = 0.6;
+/** The coarser grid has bigger cells, and room for fewer clouds between them. */
+const LIGHT_CLOUDS = 14;
 /** Matches --night in style.css. */
 const SKY = 0x232a55;
 const INK = 0x141833;
 
 export interface GlobeOptions {
-  /** Change at once instead of easing, for visitors who ask for less motion. */
+  /** Fade colours, but move and grow nothing, for visitors who ask for less motion. */
   readonly reducedMotion: boolean;
-  /** Fewer clouds, for phones. */
+  /** Fewer clouds, for phones and slow computers. */
   readonly light: boolean;
 }
 
@@ -67,7 +74,6 @@ export class Globe {
     this.heightM = new Float32Array(grid.cellCount);
     this.targetLift = new Float32Array(grid.cellCount);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.scene.background = new THREE.Color(SKY);
     this.orbit = new Orbit(this.camera);
     this.orbit.coasts = !options.reducedMotion;
@@ -102,7 +108,7 @@ export class Globe {
     this.cursorInk = ring(1);
     this.cursorInk.material.color.set(INK);
     this.cursor = ring(2);
-    this.scenery = new Scenery(grid, this.textures, INK, options.reducedMotion, options.light ? 14 : 30);
+    this.scenery = new Scenery(grid, this.textures, INK, options.reducedMotion);
     const terrain = terrainGeometry(grid);
     const outline = new THREE.Mesh(terrain, ink);
     // Drawn first and then painted over, so it only shows around the planet.
@@ -117,6 +123,15 @@ export class Globe {
 
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
+    this.detail = DETAILS[0]!;
+  }
+
+  /** How finely to draw. The ground and its climate do not depend on it. */
+  set detail({ sharpness, propCells, clouds }: Detail) {
+    const pixels = Math.min(MOST_PIXELS, window.devicePixelRatio) * sharpness;
+    this.renderer.setPixelRatio(Math.max(FEWEST_PIXELS, pixels));
+    this.scenery.limit(propCells, this.options.light ? Math.min(LIGHT_CLOUDS, clouds) : clouds);
+    if (this.climate) this.scenery.update(this.climate);
   }
 
   /** Height of the part of the canvas the planet is centred in, CSS pixels. */
@@ -234,7 +249,7 @@ export class Globe {
     this.scenery.animate(this.options.reducedMotion ? 0 : seconds);
     const { fade } = this.textures.uniforms;
     if (fade.value < 1) {
-      fade.value = this.options.reducedMotion ? 1 : Math.min(1, fade.value + seconds / this.fadeSeconds);
+      fade.value = Math.min(1, fade.value + seconds / this.fadeSeconds);
     }
     this.renderer.render(this.scene, this.camera);
   }

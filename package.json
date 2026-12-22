@@ -1,6 +1,6 @@
 {
   "name": "pocket-planet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Sculpt a small 3D world by hand and watch its climate respond.",
   "license": "MIT",
@@ -12,6 +12,7 @@
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
+    "phone": "npm run build && vite preview --host",
     "typecheck": "tsc -p tsconfig.sim.json && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:browser": "playwright test --project=behaviour",
@@ -22,6 +23,7 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",

@@ -1,14 +1,14 @@
 # Pocket Planet
 
+![One drag raises a mountain range. The land behind it turns to desert, and a card explains: dry because the mountains to the east catch the rain first](docs/demo.gif)
+
+**Live site:** not published yet.
+
 Sculpt a small 3D world by hand and watch its climate respond. Raise a mountain
-range and a desert forms behind it.
+range and a desert forms behind it. Nobody painted that desert, and no rule asks
+for it: the air lost its water climbing the mountains.
 
-![A cartoon planet after one drag. A card on the new desert says: Dry because the mountains to the east catch the rain first](docs/milestone-4/card.png)
-
-**Status: milestone 4 of 5, explain and share.** Any place can say why it looks the
-way it does, the lab view opens up each step of the simulation, links rebuild a
-world, and the climate has been checked against the real Earth. Still to come:
-automatic detail for slow devices, an accessibility pass and a live address.
+Everything runs in your browser. There is no server, account or tracking.
 
 This is a simplified, believable climate. It is not a scientific forecast.
 
@@ -63,22 +63,26 @@ at the default brush size take about 50 characters each.
 - Phones simulate a coarser grid, so a world shared from a laptop has the same land
   on a phone, but details of its climate can differ.
 
-## Test it
-
-| Command | What it checks | Time on an Apple M4 |
-|---|---|---|
-| `npm test` | climate, Earth and logic, without a browser | 2 to 4 minutes |
-| `npm run test:browser` | mouse, touch, keyboard, cards, lab, sharing in three engines, and 1,000 random edits | about 3 minutes |
-| `npm run test:speed` | brush delay, climate delay and frame rate; run it alone | 30 seconds |
-
-The browser tests need `npx playwright install chromium firefox webkit` once.
-`npm run report` writes the latest results to [docs/acceptance.md](docs/acceptance.md).
-
 ## How the climate works
 
 Every step is a plain function over a grid of 40,962 near-equal cells, in
 [src/sim](src/sim), with no browser or Three.js imports. All tunable numbers live
 in [constants.ts](src/sim/constants.ts) with units.
+
+```mermaid
+flowchart LR
+  you([Your brush, sea level, warmth, spin]) --> elevation[1. Elevation]
+  elevation --> ocean[2. Ocean]
+  ocean --> temperature[3. Temperature]
+  elevation --> wind[4. Wind]
+  temperature --> moisture[5. Moisture and rain]
+  wind --> moisture
+  moisture --> rivers[6. Rivers and lakes]
+  moisture --> biomes[7. Biomes]
+  temperature --> biomes
+  rivers --> picture([The planet you see])
+  biomes --> picture
+```
 
 1. **Elevation** from seeded noise plus strokes.
 2. **Ocean**: low cells joined to a large body of water.
@@ -162,6 +166,66 @@ runs in a worker: a quick pass with coarser air while you drag, then the full pa
 when you let go. Newer work replaces older work, and a late result is dropped, so
 the climate on screen never belongs to an earlier world.
 
+When frames run slow, the page draws fewer pixels, trees and clouds, and brings
+them back when there is room. The climate itself stays the same. Nothing runs while
+the tab is hidden.
+
+## For everyone
+
+- Every control works from the keyboard, with a visible focus ring. An automated
+  scan checks the page against the WCAG 2.2 AA rules it can test.
+- Every map has a scale with units and gives the value under the pointer in words,
+  so colour is never the only way to read it.
+- With reduced motion switched on, the planet does not turn by itself and changes
+  fade instead of growing.
+- It fits screens from 360 px wide to large desktops.
+- Without WebGL 2 there is a message and a picture instead of a blank page.
+- Sound is optional and off at first: a light wind, and a rumble under the brush.
+
+## Test results
+
+The targets were set before the code was written. Every measurement is in
+[docs/acceptance.md](docs/acceptance.md).
+
+| Check | Target | Result |
+|---|---|---|
+| Rain shadow | a new ridge at least halves the rain behind it on 9 of 10 seeds | 40 of 40 runs |
+| Reversed spin | the wet and dry sides swap | 40 of 40 runs |
+| Rivers | no loops, no uphill flow, none that end nowhere | 0 faults on 100 planets |
+| Water budget | evaporation equals rain plus water in the air within 0.1% | within a trillionth of a percent |
+| Warmth | ice never grows as the planet warms | 0 of 80 steps |
+| Same input, same planet | identical results on one machine and browser | identical |
+| Shared worlds | at least 99% matching biomes in Chromium, Firefox and WebKit | 100% |
+| Speed, laptop | brush under 100 ms, climate under 2 s | worst of three runs: brush 89 ms, climate 972 ms |
+| Smoothness, laptop | about 60 frames a second at full detail | 60, also while sculpting |
+| Speed and smoothness, phone | climate under 5 s, at least 30 frames a second | **not measured yet** |
+| Robustness | 1,000 random edits without a crash or bad value | 0 faults |
+| First load | under 2 MB compressed | 173 KB |
+| Earth check | 9 of 12 known regions | 10 of 12 |
+
+| Command | What it checks | Time on an Apple M4 |
+|---|---|---|
+| `npm test` | climate, Earth and logic, without a browser | 2 to 4 minutes |
+| `npm run test:browser` | controls, cards, lab, sharing, accessibility and screen sizes in Chromium, main paths in Firefox and WebKit, and 1,000 random edits | about 3 minutes |
+| `npm run test:speed` | brush delay, climate delay and frame rate; run it alone | 30 seconds |
+
+The browser tests need `npx playwright install chromium firefox webkit` once.
+`npm run report` writes the latest results to that file.
+The first two also run on every push, in [tests.yml](.github/workflows/tests.yml).
+
+### Measure a phone
+
+Phone speed has to be measured by hand. With the phone and computer on the same
+network:
+
+```sh
+npm run phone
+```
+
+Open the "Network" address it prints on the phone and add `?meter` to the end. A
+small panel shows the frame rate, the brush delay and the climate delay. The targets
+are 30 frames a second while turning, and 5 seconds for the climate.
+
 ## Known limits
 
 - The climate is an annual mean. There are no seasons, monsoons or ocean currents.
@@ -172,12 +236,29 @@ the climate on screen never belongs to an earlier world.
   from the same gap.
 - Cells are about 120 km apart. Narrower ranges and valleys do not register.
 - Phones use 10,242 cells, about 240 km apart. Phone speed is not measured yet.
+- Without a graphics chip the planet still works, but draws only a few frames a
+  second.
+- The accessibility scan finds only what a program can check. Nobody has tested the
+  page with a screen reader yet.
 
-## Credits
+## Put it online
 
-Earth's terrain is averaged from ETOPO 2022, which NOAA released into the public
-domain under CC0 1.0: NOAA National Centers for Environmental Information. 2022:
-ETOPO 2022 15 Arc-Second Global Relief Model. https://doi.org/10.25921/fd45-gt74.
-Accessed 21 December 2026. [earth-data.ts](scripts/earth-data.ts) rebuilds the file.
+`npm run build` writes a static site to `dist`. Any static host can serve it.
 
-The planet is drawn with [Three.js](https://threejs.org).
+On Cloudflare, either connect the repository to Pages with the build command
+`npm run build` and the output folder `dist`, or run `npx wrangler deploy`, which
+reads [wrangler.jsonc](wrangler.jsonc). [public/_headers](public/_headers) sets the
+security headers and long caching for both.
+
+## Licence and credits
+
+The code is under the [MIT licence](LICENSE).
+
+- **Earth's terrain** is averaged from ETOPO 2022, which NOAA released into the
+  public domain under CC0 1.0: NOAA National Centers for Environmental Information.
+  2022: ETOPO 2022 15 Arc-Second Global Relief Model.
+  https://doi.org/10.25921/fd45-gt74. Accessed 21 December 2026.
+  [earth-data.ts](scripts/earth-data.ts) rebuilds the file.
+- **[Three.js](https://threejs.org)** draws the planet, under the MIT licence. Its
+  notice ships with the site in [licenses.txt](public/licenses.txt).
+- Icons, pictures and sounds are made by this project. There are no web fonts.

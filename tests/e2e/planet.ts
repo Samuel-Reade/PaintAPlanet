@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { Session } from '../../src/app/session.ts';
+import type { DetailGovernor } from '../../src/render/detail.ts';
 import type { Globe } from '../../src/render/globe.ts';
 import type { Grid } from '../../src/sim/grid.ts';
 import type { Climate } from '../../src/sim/simulate.ts';
@@ -7,7 +8,7 @@ import type { Climate } from '../../src/sim/simulate.ts';
 declare global {
   interface Window {
     /** Present only in builds made with --mode e2e. */
-    planet: { grid: Grid; session: Session; globe: Globe; climate: Climate | undefined; faceMainland: () => void };
+    planet: { grid: Grid; session: Session; globe: Globe; governor: DetailGovernor; climate: Climate | undefined; faceMainland: () => void };
   }
 }
 
@@ -20,12 +21,19 @@ export async function openPlanet(page: Page): Promise<string[]> {
   await settled(page);
   // Stops the idle turning, so that a screen position always means the same place.
   await page.evaluate(() => window.planet.faceMainland());
+  // The camera moves when the next frame is drawn.
+  await twoFrames(page);
   return errors;
 }
 
-export async function settled(page: Page): Promise<void> {
-  // One frame first, so a change made just now has reached the scheduler.
+/** Waits until at least one whole frame has been drawn. */
+async function twoFrames(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+export async function settled(page: Page): Promise<void> {
+  // A frame first, so a change made just now has reached the scheduler.
+  await twoFrames(page);
   await expect(page.locator('html')).toHaveAttribute('data-climate', 'settled', { timeout: 15_000 });
 }
 

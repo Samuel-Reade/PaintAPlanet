@@ -1,5 +1,5 @@
 import type { Layer } from '../render/palette.ts';
-import { find, makeWayForPanel } from './find.ts';
+import { find, makeWayForPanel, narrowScreen } from './find.ts';
 
 export interface LabActions {
   chooseLayer(layer: Layer): void;
@@ -42,7 +42,7 @@ export class Lab {
   private open(): void {
     this.panel.hidden = false;
     find('lab-key').append(this.key);
-    makeWayForPanel();
+    makeWayForPanel(narrowScreen);
     this.finish(true);
   }
 

@@ -71,6 +71,19 @@ test('brush responds within 100 ms and the climate settles within 2 s', async ({
 test('frame rate while idle, turning and sculpting', async ({ page }) => {
   await openPlanet(page);
   await page.waitForTimeout(500);
+  // The page may lower its own detail to keep up. That would hide a slow result, so it counts as a failure here.
+  await page.evaluate(() => {
+    const { governor } = window.planet;
+    let level = governor.level;
+    Object.assign(window, { leastDetail: level });
+    Object.defineProperty(governor, 'level', {
+      get: () => level,
+      set: (next: number) => {
+        level = next;
+        Object.assign(window, { leastDetail: Math.max(next, (window as unknown as { leastDetail: number }).leastDetail) });
+      },
+    });
+  });
   const framesDuring = async (action: () => Promise<void>): Promise<number[]> => {
     await page.evaluate(() => {
       const gaps: number[] = [];
@@ -105,12 +118,14 @@ test('frame rate while idle, turning and sculpting', async ({ page }) => {
   };
   const summary = Object.entries(results).map(([name, gaps]) =>
     `${name} ${(1000 / percentile(gaps, 0.5)).toFixed(0)} fps (slowest 5% of frames ${(1000 / percentile(gaps, 0.95)).toFixed(0)} fps)`);
+  const leastDetail = await page.evaluate(() => (window as unknown as { leastDetail: number }).leastDetail);
   record('9-smoothness', {
     test: 9,
     title: 'Smoothness on the laptop',
-    target: 'median near 60 fps while idle and turning',
-    measured: `${summary.join(', ')} (phone still to be measured by hand)`,
-    passed: percentile(results.idle, 0.5) < 18 && percentile(results.turning, 0.5) < 18,
+    target: 'median near 60 fps while idle and turning, at full detail',
+    measured: `${summary.join(', ')}, ${leastDetail === 0 ? 'full detail throughout' : `detail lowered to level ${leastDetail + 1} of 3`} (phone still to be measured by hand)`,
+    passed: percentile(results.idle, 0.5) < 18 && percentile(results.turning, 0.5) < 18 && leastDetail === 0,
   });
   expect(percentile(results.turning, 0.5)).toBeLessThan(18);
+  expect(leastDetail).toBe(0);
 });

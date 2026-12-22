@@ -6,8 +6,10 @@ export default defineConfig({
   testDir: 'tests/e2e',
   outputDir: 'test-results/playwright',
   fullyParallel: true,
-  workers: 4,
-  timeout: 90_000,
+  // GitHub's machines have fewer cores and slower graphics, so tests get longer to finish there.
+  // This does not touch any limit the tests check.
+  workers: process.env.CI ? 2 : 4,
+  timeout: process.env.CI ? 600_000 : 90_000,
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],
