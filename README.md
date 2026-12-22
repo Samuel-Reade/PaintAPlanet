@@ -2,7 +2,7 @@
 
 ![On a planet of open sea, a drag draws an island. A desert and grassland are painted on, a mountain range is raised, and two rivers are drawn from it down to the coast](docs/demo.gif)
 
-**Live site:** not published yet.
+**Live site:** [paintaplanet.com](https://paintaplanet.com)
 
 Draw a small 3D world by hand. It starts as open sea: draw land and water, pick a
 biome and paint it on, raise mountains, and run rivers down to the coast.

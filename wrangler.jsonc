@@ -2,5 +2,9 @@
 {
   "name": "pocket-planet",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist" }
+  "assets": { "directory": "./dist" },
+  "routes": [
+    { "pattern": "paintaplanet.com", "custom_domain": true },
+    { "pattern": "www.paintaplanet.com", "custom_domain": true }
+  ]
 }
