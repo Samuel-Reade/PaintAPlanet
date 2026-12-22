@@ -107,6 +107,24 @@ describe('touch', () => {
     expect(did('turn') && did('zoom')).toBe(true);
   });
 
+  test('no gap up to 400 ms between two fingers leaves an edit', () => {
+    for (const slides of [false, true]) {
+      for (let gap = 0; gap <= 400; gap += 10) {
+        log = [];
+        gestures.down(finger(1, 180, 200));
+        if (slides) gestures.move(finger(1, 195, 200));
+        wait(gap);
+        gestures.down(finger(2, 260, 200));
+        gestures.move(finger(2, 280, 200));
+        gestures.up(finger(1, 195, 200));
+        gestures.up(finger(2, 280, 200));
+        const strokes = log.filter((entry) => ['start', 'end', 'cancel'].includes(entry));
+        expect(strokes.length === 0 || strokes.join() === 'start,cancel', `${gap} ms, ${slides ? 'sliding' : 'still'}`).toBe(true);
+        wait(50);
+      }
+    }
+  });
+
   test('a late second finger takes the stroke back', () => {
     gestures.down(finger(1, 180, 200));
     wait(100);

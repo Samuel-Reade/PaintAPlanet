@@ -18,6 +18,9 @@ class Hand {
   private readonly page: Page;
   private readonly client: CDPSession;
   private fingers: Finger[] = [];
+  private unanswered: Promise<unknown>[] = [];
+  /** Off: touches go out by the clock, as real ones do, even if the page is too busy to answer. */
+  waits = true;
 
   private constructor(page: Page, client: CDPSession) {
     this.page = page;
@@ -50,7 +53,8 @@ class Hand {
   }
 
   private async send(type: 'touchStart' | 'touchMove' | 'touchEnd'): Promise<void> {
-    await this.client.send('Input.dispatchTouchEvent', { type, touchPoints: this.fingers.map((f) => ({ ...f })) });
+    this.unanswered.push(this.client.send('Input.dispatchTouchEvent', { type, touchPoints: this.fingers.map((f) => ({ ...f })) }));
+    if (this.waits) await Promise.all(this.unanswered.splice(0));
   }
 }
 
@@ -102,10 +106,13 @@ test('two-finger turns never sculpt, however unevenly the fingers land', async (
   for (let n = 0; n < attempts;) {
     // The second finger lands 0 to 234 ms late, and the first may already be sliding.
     const delay = n * 6, slidesFirst = n % 2 === 1;
+    const landed = performance.now();
+    hand.waits = false;
     await hand.land(1, 150, 220);
     if (slidesFirst) await hand.slide(14, 6, 0, 2);
-    await page.waitForTimeout(delay);
+    await page.waitForTimeout(Math.max(0, delay - (performance.now() - landed)));
     await hand.land(2, 240, 230);
+    hand.waits = true;
     await hand.slide(n % 4 < 2 ? 40 : -40, 10, n % 3 === 0 ? 12 : 0, 5);
     await hand.lift(1);
     await hand.slide(25, 25, 0, 2);
@@ -116,8 +123,8 @@ test('two-finger turns never sculpt, however unevenly the fingers land', async (
       const [first, second] = (window as unknown as { landings: number[] }).landings.splice(0);
       return second! - first!;
     });
-    // A busy machine can deliver the second finger long after it was sent. The page then rightly
-    // sees one finger sculpting, so that turn says nothing about uneven landings. Do it again.
+    // If the machine still delivers the second finger too late, the page rightly sees one finger
+    // sculpting, and that turn says nothing about uneven landings. Do it again.
     if (gap > PROMISED_GAP_MS) {
       expect(++late, 'the machine is too slow to land two fingers together').toBeLessThanOrEqual(attempts);
       continue;
