@@ -185,7 +185,7 @@ test('a world too large for a link becomes a file, with every edit in it', async
   const download = page.waitForEvent('download');
   await page.locator('#save-file').click();
   const saved = await download;
-  expect(saved.suggestedFilename()).toBe('pocket-planet-53.planet');
+  expect(saved.suggestedFilename()).toBe('paint-a-planet-53.planet');
 
   const guest = await (await browser.newContext()).newPage();
   await openPlanet(guest);
@@ -211,7 +211,7 @@ test('bad links and files get a friendly message and a working planet', async ({
     ['empty', '#world=', 'damaged or incomplete'],
     ['not a link at all', '#world=<script>alert(1)</script>', 'damaged or incomplete'],
     ['far too long', `#world=${'A'.repeat(20_000)}`, 'too long'],
-    ['made by a newer version', `#world=${Buffer.from(newer).toString('base64url')}`, 'newer version of Pocket Planet'],
+    ['made by a newer version', `#world=${Buffer.from(newer).toString('base64url')}`, 'newer version of Paint A Planet'],
   ] as const) {
     await page.goto('about:blank');
     await page.goto(`/${fragment}`);

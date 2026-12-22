@@ -68,7 +68,7 @@ export function decodeWorld(bytes: Uint8Array, maxWork: number): World {
   const sum = (bytes.at(-2)! << 8) | bytes.at(-1)!;
   // Every version ends in this checksum, which tells a newer world from a garbled one.
   if (bytes.length <= CHECKSUM_BYTES || checksum(body) !== sum) throw damaged();
-  if (bytes[0]! > FORMAT_VERSION) throw new WorldFormatError('That world was made with a newer version of Pocket Planet.');
+  if (bytes[0]! > FORMAT_VERSION) throw new WorldFormatError('That world was made with a newer version of Paint A Planet.');
   if (bytes[0]! < 1) throw damaged();
   try {
     return readBody(new BitReader(body), maxWork);

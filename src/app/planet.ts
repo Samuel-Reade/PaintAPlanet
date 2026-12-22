@@ -218,7 +218,7 @@ const bench = new Bench({
 const shareBox = new ShareBox({
   link: () => linkTo(session.world, location.href),
   file: () => ({
-    name: `pocket-planet-${{ [EARTH_SEED]: 'earth', [OCEAN_SEED]: 'drawn' }[session.world.seed] ?? session.world.seed}.planet`,
+    name: `paint-a-planet-${{ [EARTH_SEED]: 'earth', [OCEAN_SEED]: 'drawn' }[session.world.seed] ?? session.world.seed}.planet`,
     bytes: encodeWorld(session.world),
   }),
   openFile: (file) => void tryToOpen(() => worldInFile(file)),

@@ -1,4 +1,4 @@
-Pocket Planet includes the following third-party work.
+Paint A Planet includes the following third-party work.
 
 Three.js 0.188.0 (https://threejs.org), used to draw the planet
 ------------------------------------------------------------------
