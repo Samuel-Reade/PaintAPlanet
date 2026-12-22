@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Pocket Planet</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="globe" tabindex="0" role="application" aria-label="Planet" aria-describedby="globe-help"></canvas>
+    <p id="globe-help" class="visually-hidden">
+      Arrow keys turn the planet under the brush, which stays at the centre. Hold Space to sculpt. Plus and minus zoom.
+      1, 2 and 3 choose a tool. Square brackets change the brush size.
+    </p>
+    <p id="hint" role="status">Drag to raise a mountain.</p>
+
+    <form id="brush" aria-label="Brush">
+      <fieldset id="tools">
+        <legend class="visually-hidden">Tool</legend>
+        <label data-tool="raise">
+          <input type="radio" name="tool" value="raise" checked />
+          <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 21 11 9l4 5 6-11 9 18z" /></svg>
+          <span>Raise</span>
+        </label>
+        <label data-tool="lower">
+          <input type="radio" name="tool" value="lower" />
+          <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 5h8l6 13 6-13h8v16H2z" /></svg>
+          <span>Lower</span>
+        </label>
+        <label data-tool="smooth">
+          <input type="radio" name="tool" value="smooth" />
+          <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M2 21v-6c6 0 7-6 14-6s8 6 14 6v6z" /></svg>
+          <span>Smooth</span>
+        </label>
+      </fieldset>
+      <label class="slider"><span>Size</span><input type="range" id="size" min="10" max="60" step="1" value="21" /></label>
+      <label class="slider"><span>Strength</span><input type="range" id="strength" min="1" max="10" step="1" value="5" /></label>
+      <div id="history">
+        <button type="button" id="undo" aria-label="Undo" title="Undo" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10H9" /></svg>
+          <span>Undo</span>
+        </button>
+        <button type="button" id="redo" aria-label="Redo" title="Redo" disabled>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h5" /></svg>
+          <span>Redo</span>
+        </button>
+      </div>
+    </form>
+
+    <details id="world" open>
+      <summary>World</summary>
+      <div class="group">
+        <label class="slider"><span>Sea level</span><output id="sea-value" for="sea"></output>
+          <input type="range" id="sea" min="-1000" max="1000" step="50" value="0" /></label>
+        <label class="slider"><span>Warmth</span><output id="warmth-value" for="warmth"></output>
+          <input type="range" id="warmth" min="-10" max="10" step="0.5" value="0" /></label>
+        <div class="pair">
+          <button type="button" id="spin">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="11" r="5.5" /><path d="M4 9.5c-6 5 2 8.5 8 8.5s14-3.5 8-8.5M19.6 13.2V9.2h4" /></svg>
+            Reverse spin
+          </button>
+          <button type="button" id="new-world">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><path stroke-width="2.6" d="M8.5 8.5h0M12 12h0M15.5 15.5h0" /></svg>
+            New world
+          </button>
+        </div>
+      </div>
+      <div class="group">
+        <fieldset>
+          <legend>Map</legend>
+          <div id="layer" class="pair"></div>
+        </fieldset>
+        <ul id="legend"></ul>
+        <div class="switches">
+          <label class="switch">Clouds <input type="checkbox" role="switch" id="clouds" checked /></label>
+          <label class="switch">Wind arrows <input type="checkbox" role="switch" id="wind" checked /></label>
+        </div>
+      </div>
+    </details>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

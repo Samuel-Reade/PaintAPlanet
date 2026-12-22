@@ -1,0 +1,210 @@
+:root {
+  color-scheme: light;
+  /* The sky behind the planet, and the ink around everything: SKY and INK in globe.ts. */
+  --night: #232a55;
+  --outline: #141833;
+  --ink: #2e2822;
+  --on-ink: #fff8ea;
+  --ink-soft: #675b4a;
+  --panel: #efe6d3;
+  --edge: rgb(46 40 34 / 0.2);
+  --fill: #fbf5e8;
+  --fill-hover: #fff;
+  --halo: rgb(46 40 34 / 0.14);
+  --groove: rgb(46 40 34 / 0.24);
+  --focus: #1a6fa0;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  font: 14px/1.4 ui-rounded, "Avenir Next", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--night); overflow: hidden; overscroll-behavior: none; }
+button, input { font: inherit; color: inherit; }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+#globe {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: block;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+#globe:focus-visible { outline-offset: -5px; outline-color: #86cbe4; }
+
+#hint {
+  position: fixed; top: 22px; left: 50%; transform: translateX(-50%); margin: 0; padding: 0 16px; width: max-content;
+  max-width: 100%; text-align: center; color: #f4ead6; font-size: 19px; pointer-events: none;
+  text-shadow: 0 1px 6px var(--night); transition: opacity 0.5s;
+}
+#hint.gone { opacity: 0; }
+
+/* Shared by both panels. */
+#brush, #world {
+  position: fixed; color: var(--ink); background: var(--panel); border: 3px solid var(--outline); box-shadow: 0 5px 0 var(--outline);
+  user-select: none; -webkit-user-select: none;
+}
+button {
+  display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 10px;
+  border: 2px solid var(--outline); border-radius: 11px; background: var(--fill); font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms, color 140ms;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { color: rgb(46 40 34 / 0.42); background: none; cursor: default; }
+.icon {
+  flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.slider { display: grid; grid-template-columns: 1fr auto; row-gap: 2px; }
+.slider span { color: var(--ink-soft); }
+.slider output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.slider input { grid-column: 1 / -1; }
+input[type="range"] {
+  --thumb: 16px;
+  --x: calc(var(--thumb) / 2 + var(--at, 0.5) * (100% - var(--thumb)));
+  --track: linear-gradient(to right, var(--mark) var(--x), var(--groove) 0);
+  appearance: none; -webkit-appearance: none; width: 100%; height: 24px; margin: 0; border-radius: 8px;
+  background: none; cursor: pointer;
+}
+input[type="range"]:focus-visible { outline-offset: 0; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc(2px - var(--thumb) / 2);
+  border: 0; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 0 var(--halo);
+  transition: box-shadow 140ms;
+}
+input[type="range"]::-moz-range-thumb {
+  width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 0 var(--halo); transition: box-shadow 140ms;
+}
+input[type="range"]:active::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 7px var(--halo); }
+input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 7px var(--halo); }
+
+/* The brush takes the colour of the ring it draws on the planet: CURSOR_COLOR in main.ts. */
+#brush { --tool: #f6c667; --mark: #c4611c; --slot: 0; }
+#brush:has([value="lower"]:checked) { --tool: #86cbe4; --mark: #237da6; --slot: 1; }
+#brush:has([value="smooth"]:checked) { --tool: #f4efe4; --mark: #6b6356; --slot: 2; }
+#brush {
+  bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 22px;
+  padding: 9px; border-radius: 20px;
+}
+#tools { position: relative; display: grid; grid-template-columns: repeat(3, 76px); }
+#tools::before {
+  content: ""; box-sizing: border-box; position: absolute; inset: 0 auto 0 0; width: calc(100% / 3); border: 2px solid var(--outline); border-radius: 12px; background: var(--tool);
+  transform: translateX(calc(var(--slot) * 100%)); transition: transform 220ms var(--ease-out), background-color 220ms;
+}
+#tools label {
+  position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; height: 60px;
+  border-radius: 12px; color: var(--ink-soft); font-size: 13px; font-weight: 500; cursor: pointer; transition: color 140ms;
+}
+/* The chosen tool sits on a filled plate in bold, so colour is not the only sign. */
+#tools label:has(:checked) { color: var(--night); font-weight: 700; }
+#tools input, #layer input { position: absolute; opacity: 0; pointer-events: none; }
+#tools svg { width: 28px; height: 21px; fill: currentColor; }
+#tools label:has(:focus-visible), #layer label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+#brush .slider { width: 116px; }
+#history { display: flex; gap: 4px; }
+#history button { min-width: 44px; border: 0; background: none; }
+#history span { display: none; }
+
+#world { top: 16px; right: 16px; width: 268px; max-height: calc(100% - 150px); overflow: auto; border-radius: 18px; scrollbar-width: thin; }
+#world:not([open]) { width: auto; }
+#world summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px;
+  font-size: 15px; font-weight: 600; cursor: pointer; list-style: none; border-radius: 17px;
+}
+#world summary::-webkit-details-marker { display: none; }
+#world summary::after {
+  content: ""; width: 7px; height: 7px; margin: -4px 3px 0 0; border: solid var(--ink-soft); border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg); transition: transform 180ms var(--ease-out);
+}
+#world[open] summary::after { transform: translateY(4px) rotate(225deg); }
+#world summary:focus-visible { outline-offset: -3px; }
+/* Fades in when opened. Closing is instant. */
+#world::details-content { opacity: 0; }
+#world[open]::details-content { opacity: 1; transition: opacity 180ms var(--ease-out); }
+.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 2px 16px 16px; }
+.group + .group { padding-top: 14px; border-top: 1px solid var(--edge); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.pair button { padding: 0 4px; font-size: 13px; font-weight: 500; }
+
+/* These two run from minus to plus, so they fill outward from a mark at zero. */
+#sea { --low: #cf8f2e; --high: #2b86bd; }
+#warmth { --low: #3f86cf; --high: #dd5a22; }
+#sea, #warmth {
+  --track: linear-gradient(to right, var(--groove) min(50%, var(--x)), var(--low) 0 50%, var(--high) 0 max(50%, var(--x)), var(--groove) 0);
+  background: linear-gradient(var(--ink-soft) 0 0) center / 2px 10px no-repeat;
+}
+#spin .icon { transition: transform 220ms var(--ease-out); }
+#spin[data-toward="west"] .icon { transform: scaleX(-1); }
+
+#world legend { padding: 0 0 6px; color: var(--ink-soft); }
+#layer { gap: 2px; padding: 3px; border-radius: 13px; background: rgb(46 40 34 / 0.12); }
+#layer label {
+  position: relative; display: grid; place-items: center; min-height: 32px; border-radius: 10px; color: var(--ink-soft);
+  font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 140ms, color 140ms;
+}
+#layer label:has(:checked) { background: var(--ink); color: var(--on-ink); font-weight: 600; }
+
+#legend { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+#legend:not(.scale) { display: grid; grid-auto-flow: column; grid-template-rows: repeat(6, auto); justify-content: space-between; }
+#legend:not(.scale) li { position: relative; padding: 1.5px 0 1.5px 19px; white-space: nowrap; }
+/* Swatches are cut like the planet's cells, with an ink rim. */
+#legend:not(.scale) li::before, #legend:not(.scale) li::after {
+  content: ""; position: absolute; left: 0; top: calc(50% - 7px); width: 12px; height: 14px; background: var(--outline);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+#legend:not(.scale) li::after { background: var(--swatch); transform: scale(0.84); }
+#legend.scale { --inset: 19px; position: relative; display: flex; justify-content: space-between; padding: 14px var(--inset) 18px; font-variant-numeric: tabular-nums; }
+#legend.scale::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px; border-radius: 4px; background: var(--scale); }
+#legend.scale::after { content: attr(data-unit); position: absolute; inset: auto 0 0; text-align: center; color: var(--ink-soft); }
+#legend.scale li { display: flex; justify-content: center; width: 0; white-space: nowrap; font-size: 11px; }
+
+.switches { display: grid; gap: 8px; }
+.switch { display: flex; align-items: center; justify-content: space-between; min-height: 24px; cursor: pointer; }
+.switch input {
+  appearance: none; -webkit-appearance: none; width: 38px; height: 22px; margin: 0; padding: 3px; border-radius: 11px;
+  background: var(--groove); cursor: pointer; transition: background-color 160ms;
+}
+.switch input::before {
+  content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--ink);
+  transition: transform 160ms var(--ease-out), background-color 160ms;
+}
+.switch input:checked { background: var(--ink); }
+.switch input:checked::before { transform: translateX(16px); background: var(--on-ink); }
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled), #history button:hover:not(:disabled) { background: var(--fill-hover); }
+  #tools label:hover:not(:has(:checked)), #layer label:hover:not(:has(:checked)) { color: var(--ink); }
+  input[type="range"]:hover:not(:active)::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
+  input[type="range"]:hover:not(:active)::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
+}
+@media (pointer: coarse) {
+  input[type="range"] { --thumb: 22px; height: 32px; }
+  #layer label { min-height: 40px; }
+  .switch { min-height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, #tools::before, #spin .icon, #world summary::after, .switch input::before { transition-property: background-color, color; }
+  button:active:not(:disabled) { transform: none; }
+}
+
+/* No room above the planet, so the hint moves to the corner. */
+@media (max-width: 720px), (max-height: 500px) {
+  #hint { left: 16px; transform: none; max-width: 24%; padding: 0; text-align: left; }
+}
+@media (max-width: 720px) {
+  #hint { top: calc(18px + env(safe-area-inset-top)); max-width: calc(100% - 124px); font-size: 17px; line-height: 1.25; }
+  #brush {
+    z-index: 1; bottom: 0; left: 0; right: 0; transform: none; border-width: 3px 0 0; box-shadow: none; border-radius: 22px 22px 0 0;
+    padding: 12px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
+  }
+  #tools { grid-column: 1 / -1; grid-template-columns: repeat(3, 1fr); }
+  #brush .slider { width: auto; }
+  #history { grid-column: 1 / -1; }
+  #history button { flex: 1; }
+  #history button:not(:disabled) { background: var(--fill); }
+  #history span { display: inline; }
+  #world { top: calc(8px + env(safe-area-inset-top)); right: 8px; max-height: max(60%, 100% - 216px); }
+}

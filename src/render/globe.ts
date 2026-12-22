@@ -1,0 +1,340 @@
+import * as THREE from 'three';
+import { nearestCell, RING, ringSize, type Grid } from '../sim/grid.ts';
+import { LAKE } from '../sim/hydrology.ts';
+import type { Climate } from '../sim/simulate.ts';
+import { CellTextures, drapeOutline, drapeRibbon, drapeTerrain } from './cellTextures.ts';
+import { Orbit } from './orbit.ts';
+import { paintCell, type Layer } from './palette.ts';
+import { riverGeometry, surfGeometry, windGeometry } from './ribbons.ts';
+import { Scenery } from './scenery.ts';
+import { sky } from './sky.ts';
+
+/** Heights are drawn this many times taller than true scale. */
+const EXAGGERATION = 125;
+const RADIUS_M = 6_371_000;
+/** Time for the ground to cover 63% of the way to its new height, seconds. */
+const RISE_SECONDS = 0.07;
+const FADE_SECONDS = 0.35;
+/** Colour changes arrive many times a second while sculpting. */
+const LIVE_FADE_SECONDS = 0.12;
+const VIEW_ANGLE = 32;
+const CURSOR_POINTS = 72;
+/** Matches --night in style.css. */
+const SKY = 0x232a55;
+const INK = 0x141833;
+
+export interface GlobeOptions {
+  /** Change at once instead of easing, for visitors who ask for less motion. */
+  readonly reducedMotion: boolean;
+  /** Fewer clouds, for phones. */
+  readonly light: boolean;
+}
+
+/** A cartoon globe: one flat colour per cell in banded light, inside an ink outline. */
+export class Globe {
+  readonly orbit: Orbit;
+  private readonly grid: Grid;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly options: GlobeOptions;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(VIEW_ANGLE, 1, 0.1, 20);
+  private readonly textures: CellTextures;
+  private readonly rivers: THREE.Mesh;
+  private readonly surf: THREE.Mesh;
+  private readonly wind: THREE.Mesh;
+  private readonly scenery: Scenery;
+  private readonly cursor: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** A wider dark ring under the brush outline, so it shows on any colour. */
+  private readonly cursorInk: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** Height above sea level of every cell, m, including unfinished strokes. */
+  private readonly heightM: Float32Array;
+  /** Where each cell's drawn height is heading, in planet radii. */
+  private readonly targetLift: Float32Array;
+  private hasTerrain = false;
+  private rising = false;
+  private fadeSeconds = FADE_SECONDS;
+  private climate: Climate | undefined;
+  private layer: Layer = 'biome';
+  /** Pixels at the bottom of the canvas that the brush tray covers. */
+  private covered = 0;
+
+  constructor(canvas: HTMLCanvasElement, grid: Grid, options: GlobeOptions) {
+    this.canvas = canvas;
+    this.grid = grid;
+    this.options = options;
+    this.heightM = new Float32Array(grid.cellCount);
+    this.targetLift = new Float32Array(grid.cellCount);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.scene.background = new THREE.Color(SKY);
+    this.orbit = new Orbit(this.camera);
+    this.orbit.coasts = !options.reducedMotion;
+
+    this.scene.add(this.camera);
+
+    this.textures = new CellTextures(grid);
+    const ground = new THREE.MeshBasicMaterial();
+    const ink = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide, depthWrite: false });
+    const water = new THREE.MeshBasicMaterial({ color: 0x40b8e8, side: THREE.DoubleSide });
+    const air = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
+    });
+    drapeTerrain(ground, this.textures);
+    drapeOutline(ink, this.textures, 0.011);
+    drapeRibbon(water, this.textures, 0.0018);
+    const foam = new THREE.MeshBasicMaterial({ color: 0xe4fbff, side: THREE.DoubleSide });
+    drapeRibbon(foam, this.textures, 0.0014);
+    drapeRibbon(air, this.textures, 0.055, true);
+    this.surf = new THREE.Mesh(new THREE.BufferGeometry(), foam);
+    this.rivers = new THREE.Mesh(new THREE.BufferGeometry(), water);
+    this.wind = new THREE.Mesh(new THREE.BufferGeometry(), air);
+    const ring = (order: number): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> => {
+      const mesh = new THREE.Mesh(
+        new THREE.BufferGeometry(),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
+      );
+      mesh.visible = false;
+      mesh.renderOrder = order;
+      return mesh;
+    };
+    this.cursorInk = ring(1);
+    this.cursorInk.material.color.set(INK);
+    this.cursor = ring(2);
+    this.scenery = new Scenery(grid, this.textures, INK, options.reducedMotion, options.light ? 14 : 30);
+    const terrain = terrainGeometry(grid);
+    const outline = new THREE.Mesh(terrain, ink);
+    // Drawn first and then painted over, so it only shows around the planet.
+    outline.renderOrder = -1;
+    this.scene.add(
+      ...sky(), outline, new THREE.Mesh(terrain, ground), this.surf, this.rivers, this.wind,
+      this.cursorInk, this.cursor,
+      this.scenery.group,
+    );
+    // The shaders move vertices, so bounds worked out from geometry are wrong.
+    for (const mesh of this.scene.children) mesh.frustumCulled = false;
+
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+  }
+
+  /** Height of the part of the canvas the planet is centred in, CSS pixels. */
+  get viewHeight(): number {
+    return Math.max(1, this.canvas.clientHeight - this.covered);
+  }
+
+  set coveredPixels(pixels: number) {
+    this.covered = pixels;
+    this.resize();
+  }
+
+  set cloudsVisible(visible: boolean) {
+    this.scenery.cloudsVisible = visible;
+  }
+
+  set windVisible(visible: boolean) {
+    this.wind.visible = visible;
+  }
+
+  /** Shows new ground straight away, keeping the last known climate. */
+  setTerrain(elevationM: Float32Array, seaLevelM: number): void {
+    const { climate, textures } = this;
+    let repaint = false;
+    for (let i = 0; i < this.grid.cellCount; i++) {
+      const height = elevationM[i]! - seaLevelM;
+      if (height === this.heightM[i] && this.hasTerrain) continue;
+      this.heightM[i] = height;
+      this.targetLift[i] = this.liftOf(i);
+      if (climate && !climate.ocean[i] && this.layer !== 'height') continue;
+      // Sea tint shows depth, and fresh land shows as bare ground.
+      this.paint(i, textures.fromColor);
+      this.paint(i, textures.toColor);
+      repaint = true;
+    }
+    if (!this.hasTerrain) textures.lift.set(this.targetLift);
+    this.hasTerrain = true;
+    this.rising = true;
+    if (repaint) textures.colorsChanged();
+  }
+
+  /** Shows a new climate for the ground already on display. */
+  setClimate(climate: Climate, live: boolean): void {
+    this.climate = climate;
+    for (let i = 0; i < this.grid.cellCount; i++) this.targetLift[i] = this.liftOf(i);
+    this.rising = true;
+    this.fadeSeconds = live ? LIVE_FADE_SECONDS : FADE_SECONDS;
+    this.repaint();
+    replaceGeometry(this.rivers, riverGeometry(this.grid, climate));
+    replaceGeometry(this.surf, surfGeometry(this.grid, climate));
+    replaceGeometry(this.wind, windGeometry(this.grid, climate));
+    this.scenery.update(climate);
+  }
+
+  setLayer(layer: Layer): void {
+    this.layer = layer;
+    // Trees and clouds would cover the numbers on the other maps.
+    this.scenery.group.visible = layer === 'biome';
+    this.repaint();
+  }
+
+  /** The unit vector under a screen position, or null over the background. */
+  pick(clientX: number, clientY: number): [number, number, number] | null {
+    const box = this.canvas.getBoundingClientRect();
+    const pointer = new THREE.Vector2(
+      ((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2,
+    );
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(pointer, this.camera);
+    const sphere = new THREE.Sphere(new THREE.Vector3(), 1);
+    const hit = new THREE.Vector3();
+    if (!caster.ray.intersectSphere(sphere, hit)) return null;
+    // Raised ground meets the ray earlier. A few rounds settle on it.
+    let cell = 0;
+    for (let round = 0; round < 4; round++) {
+      hit.normalize();
+      cell = nearestCell(this.grid, hit.x, hit.y, hit.z, cell);
+      sphere.radius = Math.max(0.9, 1 + this.textures.lift[cell]!);
+      if (!caster.ray.intersectSphere(sphere, hit)) break;
+    }
+    hit.normalize();
+    return [hit.x, hit.y, hit.z];
+  }
+
+  /** Draws the brush outline around a place, or hides it. */
+  setCursor(at: readonly [number, number, number] | null, radiusKm = 0, color = 0xffffff): void {
+    this.cursor.visible = this.cursorInk.visible = at !== null;
+    this.scenery.partClouds(at);
+    if (!at) return;
+    this.cursor.material.color.set(color);
+    const reach = (radiusKm * 1000) / RADIUS_M;
+    replaceGeometry(this.cursor, this.ringGeometry(at, reach, 0.004));
+    replaceGeometry(this.cursorInk, this.ringGeometry(at, reach, 0.0085));
+  }
+
+  /** Advances animation and draws one frame. */
+  render(seconds: number): void {
+    this.orbit.update(seconds);
+    this.rise(seconds);
+    this.scenery.animate(this.options.reducedMotion ? 0 : seconds);
+    const { fade } = this.textures.uniforms;
+    if (fade.value < 1) {
+      fade.value = this.options.reducedMotion ? 1 : Math.min(1, fade.value + seconds / this.fadeSeconds);
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private rise(seconds: number): void {
+    if (!this.rising) return;
+    const { lift } = this.textures;
+    const share = this.options.reducedMotion ? 1 : 1 - Math.exp(-seconds / RISE_SECONDS);
+    let furthest = 0;
+    for (let i = 0; i < this.targetLift.length; i++) {
+      const gap = this.targetLift[i]! - lift[i]!;
+      if (gap === 0) continue;
+      furthest = Math.max(furthest, Math.abs(gap));
+      lift[i] = lift[i]! + gap * share;
+    }
+    if (furthest < 1e-5) {
+      lift.set(this.targetLift);
+      this.rising = false;
+    }
+    this.textures.liftChanged();
+  }
+
+  /** Drawn height: the water surface where there is water, else the ground. */
+  private liftOf(cell: number): number {
+    const { climate } = this;
+    let height = this.heightM[cell]!;
+    if (!climate || climate.ocean[cell]) {
+      height = Math.max(0, height);
+    } else {
+      const { lake, surfaceM } = climate.hydrology;
+      if (lake[cell] === LAKE.open || lake[cell] === LAKE.closed) height = Math.max(height, surfaceM[cell]!);
+    }
+    return (height / RADIUS_M) * EXAGGERATION;
+  }
+
+  private repaint(): void {
+    const { textures } = this;
+    textures.restartFade();
+    for (let i = 0; i < this.grid.cellCount; i++) this.paint(i, textures.toColor);
+    textures.colorsChanged();
+  }
+
+  private paint(cell: number, out: Uint8Array): void {
+    paintCell(this.climate, this.layer, cell, this.heightM[cell]!, out, 4 * cell);
+  }
+
+  private ringGeometry(at: readonly [number, number, number], reach: number, thickness: number): THREE.BufferGeometry {
+    const center = new THREE.Vector3(...at);
+    const side = new THREE.Vector3(0, 1, 0).cross(center);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const up = new THREE.Vector3().crossVectors(center, side);
+    const width = thickness * (this.camera.position.length() - 1) / 3.3;
+    const points: number[] = [];
+    const p = new THREE.Vector3();
+    let cell = nearestCell(this.grid, ...at);
+    for (let n = 0; n <= CURSOR_POINTS; n++) {
+      const angle = (n / CURSOR_POINTS) * 2 * Math.PI;
+      for (const r of [reach - width, reach + width]) {
+        p.copy(center).multiplyScalar(Math.cos(r))
+          .addScaledVector(side, Math.sin(r) * Math.cos(angle))
+          .addScaledVector(up, Math.sin(r) * Math.sin(angle));
+        cell = nearestCell(this.grid, p.x, p.y, p.z, cell);
+        p.multiplyScalar(1.002 + this.textures.lift[cell]!);
+        points.push(p.x, p.y, p.z);
+      }
+    }
+    const index: number[] = [];
+    for (let n = 0; n < CURSOR_POINTS; n++) index.push(2 * n, 2 * n + 1, 2 * n + 2, 2 * n + 1, 2 * n + 3, 2 * n + 2);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setIndex(index);
+    return geometry;
+  }
+
+  private resize(): void {
+    const { clientWidth, clientHeight } = this.canvas;
+    if (clientWidth === 0 || clientHeight === 0) return;
+    this.renderer.setSize(clientWidth, clientHeight, false);
+    const { camera, viewHeight } = this;
+    // Widen the view on tall screens so the whole planet still fits.
+    camera.fov = VIEW_ANGLE * Math.min(1.9, Math.max(1, viewHeight / clientWidth));
+    camera.aspect = clientWidth / viewHeight;
+    // Centre the planet above the tray, but draw the sky behind it too.
+    camera.setViewOffset(clientWidth, viewHeight, 0, 0, clientWidth, clientHeight);
+  }
+}
+
+function replaceGeometry(mesh: THREE.Mesh, geometry: THREE.BufferGeometry): void {
+  mesh.geometry.dispose();
+  mesh.geometry = geometry;
+}
+
+/** Seven vertices per cell, so every cell can have its own flat colour. */
+function terrainGeometry(grid: Grid): THREE.BufferGeometry {
+  const perCell = RING + 1;
+  const position = new Float32Array(3 * perCell * grid.cellCount);
+  const cells = new Float32Array(3 * perCell * grid.cellCount);
+  const index: number[] = [];
+  for (let i = 0; i < grid.cellCount; i++) {
+    const first = perCell * i;
+    const sides = ringSize(grid.neighbors, i);
+    position.set(grid.centers.subarray(3 * i, 3 * i + 3), 3 * first);
+    cells.set([i, i, i], 3 * first);
+    for (let k = 0; k < sides; k++) {
+      const vertex = first + 1 + k;
+      const corner = grid.cellCorners[RING * i + k]!;
+      const others = grid.cornerCells.subarray(3 * corner, 3 * corner + 3).filter((cell) => cell !== i);
+      position.set(grid.corners.subarray(3 * corner, 3 * corner + 3), 3 * vertex);
+      cells.set([i, others[0]!, others[1]!], 3 * vertex);
+      index.push(first, vertex, first + 1 + ((k + 1) % sides));
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('cells', new THREE.BufferAttribute(cells, 3));
+  geometry.setIndex(index);
+  return geometry;
+}

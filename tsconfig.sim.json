@@ -1,0 +1,7 @@
+{
+  // Compiles sim/ with no DOM or Node types, so a browser or Three.js
+  // dependency creeping into the simulation is a type error.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023"], "types": [] },
+  "include": ["src/sim"]
+}

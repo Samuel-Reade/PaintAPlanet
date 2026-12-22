@@ -1,0 +1,51 @@
+import { expect, type Page } from '@playwright/test';
+import type { Session } from '../../src/app/session.ts';
+import type { Globe } from '../../src/render/globe.ts';
+import type { Grid } from '../../src/sim/grid.ts';
+import type { Climate } from '../../src/sim/simulate.ts';
+
+declare global {
+  interface Window {
+    /** Present only in builds made with --mode e2e. */
+    planet: { grid: Grid; session: Session; globe: Globe; climate: Climate | undefined; faceMainland: () => void };
+  }
+}
+
+/** Opens the page and fails the test on any script error. */
+export async function openPlanet(page: Page): Promise<string[]> {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto('/');
+  await settled(page);
+  // Stops the idle turning, so that a screen position always means the same place.
+  await page.evaluate(() => window.planet.faceMainland());
+  return errors;
+}
+
+export async function settled(page: Page): Promise<void> {
+  // One frame first, so a change made just now has reached the scheduler.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('html')).toHaveAttribute('data-climate', 'settled', { timeout: 15_000 });
+}
+
+export interface PlanetState {
+  strokes: number;
+  points: number;
+  /** Changes whenever any height changes. */
+  ground: number;
+  camera: [number, number, number];
+}
+
+export function readState(page: Page): Promise<PlanetState> {
+  return page.evaluate(() => {
+    const { session, globe } = window.planet;
+    let ground = 0;
+    for (const h of session.elevationM) ground = (Math.imul(ground, 31) + Math.round(h * 64)) | 0;
+    const { strokes } = session.world;
+    return {
+      strokes: strokes.length, points: strokes.reduce((sum, s) => sum + s.points.length / 2, 0),
+      ground, camera: globe.orbit.center,
+    };
+  });
+}

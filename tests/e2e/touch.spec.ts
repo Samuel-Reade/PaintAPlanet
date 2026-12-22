@@ -1,0 +1,137 @@
+import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { record } from '../support/record.ts';
+import { openPlanet, readState, settled } from './planet.ts';
+
+// A phone. Chromium only, because real multi-touch input needs its protocol.
+test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+interface Finger {
+  id: number;
+  x: number;
+  y: number;
+}
+
+class Hand {
+  private readonly page: Page;
+  private readonly client: CDPSession;
+  private fingers: Finger[] = [];
+
+  private constructor(page: Page, client: CDPSession) {
+    this.page = page;
+    this.client = client;
+  }
+
+  static async over(page: Page): Promise<Hand> {
+    return new Hand(page, await page.context().newCDPSession(page));
+  }
+
+  async land(id: number, x: number, y: number): Promise<void> {
+    this.fingers.push({ id, x, y });
+    await this.send('touchStart');
+  }
+
+  async slide(dx: number, dy: number, spread = 0, steps = 10): Promise<void> {
+    for (let n = 0; n < steps; n++) {
+      this.fingers.forEach((finger, index) => {
+        finger.x += (dx + (index === 0 ? -spread : spread)) / steps;
+        finger.y += dy / steps;
+      });
+      await this.send('touchMove');
+      await this.page.waitForTimeout(12);
+    }
+  }
+
+  async lift(id: number): Promise<void> {
+    this.fingers = this.fingers.filter((finger) => finger.id !== id);
+    await this.send('touchEnd');
+  }
+
+  private async send(type: 'touchStart' | 'touchMove' | 'touchEnd'): Promise<void> {
+    await this.client.send('Input.dispatchTouchEvent', { type, touchPoints: this.fingers.map((f) => ({ ...f })) });
+  }
+}
+
+test('one finger sculpts, and a tap does not', async ({ page }) => {
+  const errors = await openPlanet(page);
+  const hand = await Hand.over(page);
+  const before = await readState(page);
+  await hand.land(1, 180, 200);
+  await hand.lift(1);
+  expect(await readState(page)).toEqual(before);
+  await hand.land(1, 180, 160);
+  await page.waitForTimeout(90);
+  await hand.slide(10, 90);
+  await hand.lift(1);
+  const after = await readState(page);
+  expect(after.strokes).toBe(1);
+  expect(after.camera).toEqual(before.camera);
+  expect(errors).toEqual([]);
+});
+
+test('two-finger turns never sculpt, however unevenly the fingers land', async ({ page }) => {
+  await openPlanet(page);
+  const hand = await Hand.over(page);
+  const start = await readState(page);
+  const attempts = 40;
+  let turned = 0, accidents = 0;
+  let camera = start.camera;
+  for (let n = 0; n < attempts; n++) {
+    // The second finger lands 0 to 234 ms late, and the first may already be sliding.
+    const delay = n * 6, slidesFirst = n % 2 === 1;
+    await hand.land(1, 150, 220);
+    if (slidesFirst) await hand.slide(14, 6, 0, 2);
+    await page.waitForTimeout(delay);
+    await hand.land(2, 240, 230);
+    await hand.slide(n % 4 < 2 ? 40 : -40, 10, n % 3 === 0 ? 12 : 0, 5);
+    await hand.lift(1);
+    await hand.slide(25, 25, 0, 2);
+    await hand.lift(2);
+    const state = await readState(page);
+    if (state.ground !== start.ground || state.strokes > 0) accidents++;
+    if (state.camera.some((v, k) => v !== camera[k])) turned++;
+    camera = state.camera;
+  }
+  record('extra-touch', {
+    test: 8.5,
+    title: 'Touch: two-finger turns do not sculpt (beyond spec)',
+    target: 'no accidental edits in 40 turns with fingers landing 0 to 234 ms apart',
+    measured: `${accidents} accidental edits, ${turned} of ${attempts} turned the planet`,
+    passed: accidents === 0 && turned === attempts,
+  });
+  expect(accidents).toBe(0);
+  expect(turned).toBe(attempts);
+});
+
+test('one finger on the background turns, and pinching zooms', async ({ page }) => {
+  await openPlanet(page);
+  const hand = await Hand.over(page);
+  const before = await readState(page);
+  await hand.land(1, 20, 500);
+  await hand.slide(60, 0);
+  await hand.lift(1);
+  const turned = await readState(page);
+  expect(turned.camera).not.toEqual(before.camera);
+  const distance = () => page.evaluate(() => (window.planet.globe.orbit as unknown as { distance: number }).distance);
+  const far = await distance();
+  await hand.land(1, 150, 230);
+  await hand.land(2, 220, 230);
+  await hand.slide(0, 0, 50);
+  await hand.lift(1);
+  await hand.lift(2);
+  expect(await distance()).toBeLessThan(far);
+  expect((await readState(page)).ground).toBe(before.ground);
+  await settled(page);
+});
+
+test('every control fits a 360 px phone and is big enough to press', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openPlanet(page);
+  await page.locator('#world summary').click();
+  for (const control of await page.locator('button, #tools label, #layer label, .switch, input[type="range"], summary').all()) {
+    await control.scrollIntoViewIfNeeded();
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+    expect(box.height).toBeGreaterThanOrEqual(24);
+  }
+});
