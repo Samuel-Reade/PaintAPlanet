@@ -246,6 +246,12 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 .switch input:checked { background: var(--ink); }
 .switch input:checked::before { transform: translateX(16px); background: var(--on-ink); }
 
+#github {
+  display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; border-radius: 9px;
+  color: var(--ink-soft); font-size: 13px; text-decoration: none;
+}
+#github svg { width: 16px; height: 16px; fill: currentColor; }
+
 /* The lab: every step of the simulation, with its map. */
 #lab {
   top: 16px; left: 16px; width: 290px; max-height: calc(100% - 204px); overflow: auto; scrollbar-width: thin;
@@ -292,6 +298,7 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled), #history button:hover:not(:disabled) { background: var(--fill-hover); }
   #tools label:hover:not(:has(:checked)), #layer label:hover:not(:has(:checked)), #biomes label:hover:not(:has(:checked)) { color: var(--ink); }
+  #github:hover { color: var(--ink); text-decoration: underline; }
   #legend button:hover:not([aria-pressed="true"]) { background: var(--fill); }
   #legend [aria-pressed="true"]:hover { background: var(--ink); }
   input[type="range"]:hover:not(:active)::-webkit-slider-thumb { box-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 0 0 5px var(--halo); }
@@ -304,6 +311,7 @@ input[type="range"]:active::-moz-range-thumb { box-shadow: 0 1px 2px rgb(0 0 0 /
   input[type="range"] { --thumb: 22px; height: 32px; }
   #layer label { min-height: 40px; }
   .switch { min-height: 32px; }
+  #github { min-height: 44px; }
   #legend button { min-height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
