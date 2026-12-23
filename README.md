@@ -11,7 +11,8 @@ Then switch on **Living climate** and let the weather take over. Put a mountain 
 in the way of the wind and a desert forms behind it. There's no rule that says so: the
 air simply drops its rain on the way up and has none left for the other side.
 
-It all runs in your browser. No account, no server, no tracking.
+It all runs in your browser. No account, no server. The site
+counts visits, without cookies.
 
 ## Controls
 
