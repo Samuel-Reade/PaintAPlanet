@@ -39,6 +39,14 @@ export async function showNatural(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => window.planet.globe.isNatural), { timeout: 20_000 }).toBe(true);
 }
 
+/**
+ * Keeps the resolution as it is. A slow machine would otherwise lower it partway,
+ * and then the same pixels show another part of the planet.
+ */
+export async function holdDetail(page: Page): Promise<void> {
+  await page.evaluate(() => { window.planet.governor.frame = () => {}; });
+}
+
 /** Waits until at least one whole frame has been drawn. */
 export async function frameDrawn(page: Page): Promise<void> {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));

@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import { record } from '../support/record.ts';
-import { openPlanet, readState, settled, showNatural } from './planet.ts';
+import { holdDetail, openPlanet, readState, settled, showNatural } from './planet.ts';
 
 const LAND = { x: 540, y: 260 };
 
@@ -84,6 +84,7 @@ test('the natural view comes back too, with the same land', async ({ page }) => 
   // Without motion, two pictures of the same land are the same.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors = await openPlanet(page), chip = useChip(page);
+  await holdDetail(page);
   await showNatural(page);
   await page.waitForTimeout(1000);
   const before = await pixels(page);
@@ -96,20 +97,28 @@ test('the natural view comes back too, with the same land', async ({ page }) => 
 });
 
 test('clouds and waves move in the natural view, unless the visitor asks for less motion', async ({ browser, baseURL }) => {
-  const change = async (reducedMotion: 'reduce' | 'no-preference'): Promise<number> => {
+  // The clock that moves clouds and waves. It is private, so only its name ties this to nature.ts.
+  const clock = (page: Page): Promise<number> => page.evaluate(() => (
+    (window.planet.globe as unknown as { nature: { uniforms: { clock: { value: number } } } }).nature.uniforms.clock.value
+  ));
+  const change = async (reducedMotion: 'reduce' | 'no-preference'): Promise<{ picture: number; seconds: number }> => {
     const page = await browser.newPage({ reducedMotion, baseURL: baseURL! });
     await openPlanet(page);
+    await holdDetail(page);
     await showNatural(page);
     await page.waitForTimeout(1000);
-    const before = await pixels(page);
+    const start = await clock(page), before = await pixels(page);
     await page.waitForTimeout(1000);
-    const moved = difference(before, await pixels(page));
+    const picture = difference(before, await pixels(page)), seconds = await clock(page) - start;
     await page.close();
-    return moved;
+    return { picture, seconds };
   };
   const [still, lively] = await Promise.all([change('reduce'), change('no-preference')]);
-  expect(still).toBe(0);
-  expect(lively).toBeGreaterThan(0.05);
+  expect(still.seconds).toBe(0);
+  // Not quite zero: GitHub's graphics chips can round a few pixels differently from one frame to the next.
+  expect(still.picture).toBeLessThan(0.001);
+  expect(lively.seconds).toBeGreaterThan(0);
+  expect(lively.picture).toBeGreaterThan(0.05);
 });
 
 test('the picture comes back after the graphics chip was taken away', async ({ page }) => {
